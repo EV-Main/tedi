@@ -109,12 +109,17 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	}
 	if let Some(public) = &settings().public {
 		let files = ServeDir::new(public).precompressed_br().fallback(ServeFile::new(public.join("index.html")));
-		let served = Router::new().fallback_service(files).layer(from_fn(async |request: Request, next: Next| {
+		let served = Router::new().fallback_service(files).layer(from_fn(async |mut request: Request, next: Next| {
 			use dioxus::server::axum::response::IntoResponse as _;
 			let asset = request.uri().path().starts_with("/assets/"); // content-hashed: a deploy names new ones
 			let file = public.join(request.uri().path().trim_start_matches('/'));
 			if asset && !file.is_file() {
 				return StatusCode::NOT_FOUND.into_response(); // an earlier deploy's page asking: it reloads, rather than run on the page served in its place
+			}
+			if !asset {
+				// every deploy's page has the store's mtime of 1970 and the same length, which is all its validators are made of: a 304 would keep an earlier one
+				request.headers_mut().remove(dioxus::server::http::header::IF_MODIFIED_SINCE);
+				request.headers_mut().remove(dioxus::server::http::header::IF_NONE_MATCH);
 			}
 			let mut response = next.run(request).await;
 			let cache = match asset {
