@@ -125,10 +125,13 @@ fn BoxScripts(workflow: String, boxed: Option<String>) -> Element {
 	let team = ctx.workflows()[&workflow].clone();
 	let mut draft = use_signal(|| team.clone());
 	let paths = buckets(&draft.read());
-	let mut at = use_signal(|| boxed.clone().filter(|b| paths.contains(b)).unwrap_or_else(|| paths[0].clone()));
+	let mut at = use_signal(|| boxed.clone().unwrap_or_else(|| paths[0].clone())); // named by no column: its first bucket
 	let mut tried = use_signal(Vec::<String>::new);
 	let mut trying = use_signal(|| None::<usize>);
 	let mut message = use_signal(String::new);
+	if !paths.contains(&at()) {
+		return rsx! { div { class: "text-body-s text-ink-soft", "{workflow} has no bucket {at} any more: pick a column's Logic again." } };
+	}
 	let names: Vec<String> = at().split('/').map(str::to_string).collect();
 	let held = draft.read();
 	let bucket = held.path(&names).and_then(|p| p.last().copied()).cloned().expect("picked among its buckets");
@@ -143,7 +146,7 @@ fn BoxScripts(workflow: String, boxed: Option<String>) -> Element {
 		})
 		.collect();
 	drop(held);
-	let cards = shown(&ctx, None).unwrap_or_default(); // nothing shown: nothing to try on
+	let cards = shown(&ctx, None);
 	let changed = *draft.read() != team;
 	let mut edit_enter = move |i: usize, src: String| {
 		let names: Vec<String> = at.peek().split('/').map(str::to_string).collect();
@@ -247,8 +250,11 @@ fn BoxScripts(workflow: String, boxed: Option<String>) -> Element {
 					class: "max-w-72 rounded-[var(--control-radius)] border border-border bg-card px-1 text-body",
 					aria_label: "Card to try on",
 					onchange: move |e| trying.set(e.value().parse().ok()),
-					option { value: "", "a card…" }
-					for i in cards.iter().copied().take(200) {
+					match &cards {
+						Ok(_) => rsx! { option { value: "", "a card…" } },
+						Err(why) => rsx! { option { value: "", "{why}" } },
+					}
+					for i in cards.iter().flatten().copied().take(200) {
 						option { key: "{i}", value: "{i}", "#{ctx.board.peek().cards[i].link.number()} {ctx.board.peek().cards[i].title}" }
 					}
 				}

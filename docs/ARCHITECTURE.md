@@ -29,7 +29,7 @@ Labels follow the scheme `v_flakes/github/labels.nix` puts on every repo (`t:` t
 
 An issue's properties are **inherent** — what GitHub holds, edited only through the sync — or **extended**: tedi's own, kept beside the store (`.states.json` per project), never on GitHub, following `!mv`. The one extended kind is a workflow state, refining the status — GitHub's own, inherent: a hook sets it as a card enters a bucket, a rule follows it on a pull. An instance holds workflows (`board` in its config) or asks the one that does (`home`, a `tedi web`): with a home no rule runs and no state is read here, and a move, a view and [what is picked up](#what-is-picked-up) are its answers, so a state is told the same everywhere.
 
-A **workflow** (`tedi_core::workflow`) is data a team declares in one self-contained file: an ordered tree of buckets (a state is a leaf; "forward" is preorder), each bucket's `on_enter` hooks, an intake if any (where an issue absent from the store sits; without one, it sits in no state until a rule or move places it), and rules. tedi ships presets (`kanban`, `pull_requests`) in the same format; a team forks one by copying it. Nothing in the framework knows a particular workflow.
+A **workflow** (`tedi_core::workflow`) is data a team declares in one self-contained file, or inline in its config: an ordered tree of buckets (a state is a leaf; "forward" is preorder), each bucket's `on_enter` hooks, an intake if any (where an issue absent from the store sits; without one, it sits in no state until a rule or move places it), and rules. tedi ships presets (`kanban`, `pull_requests`) in the same format; a team forks one by copying it. Nothing in the framework knows a particular workflow.
 ```
 drop on a column / tedi move ─┐
 pull stores an issue ─► rules ┴► move(link, workflow, to, seen, mover)
@@ -39,7 +39,7 @@ pull stores an issue ─► rules ┴► move(link, workflow, to, seen, mover)
                                    ├ edits → the field-edit sync (a clash ⇒ nothing lands); none on a PR
                                    └ state written, under the store lock
 ```
-A pull tries each workflow's rules in order on every issue and pull request it stores, making at most one move per issue per workflow. Hooks are builtins or shared libraries over a C ABI ([`tedi_hooks`](../tedi_hooks/README.md)), loaded at startup from the operator's config. Rank (`tedi_core::rank`) orders open issues so a blocker sorts above what it blocks, importance flowing up the `blocked by` graph. 
+A pull tries each workflow's rules in order on every issue and pull request it stores, making at most one move per issue per workflow. Hooks are builtins, Starlark scripts or shared libraries over a C ABI ([`tedi_hooks`](../tedi_hooks/README.md)), loaded at startup from the operator's config. Rank (`tedi_core::rank`) orders open issues so a blocker sorts above what it blocks, importance flowing up the `blocked by` graph. 
 
 ### Blockers
 blockers form a definitive ordering, covering the tasks necessary for completion of a given objective.
@@ -155,12 +155,12 @@ A query (`tedi_core::board`: `repo:` `assignee:` `state:<workflow>/<bucket>` (ho
 On the web board, which cards and in what order is the workspace's; how they are boxed is a view's, a layout as it is set up:
 ```
 DYNAMIC, the workspace's, autosaved          STATIC, the library's: kept, forked, shared, proposed
-Workspace { tiles per band, lens }           View   { name, group_by, shown, boxes }
+Workspace { tiles per band, lens }           View   { name, group_by, shown, boxes, logic }
 Lens      { scope, search, sort }  ◄─copy──  Scope  { repos, terms, children }   a named starting point
    point or terms  text                      Boxes  { arrangement per band, tints }
 shown = scope ∧ search ─sort─► cards ─layout─► boxes
 ```
-The team publishes every layout as a view under its name, set up in its config; a viewer's own is one of those set up otherwise. A view never changes its layout, and shows every box of it: which cards there are is the scope's and the search's alone. A layout boxes by a grouping's groups (grouping by nothing is no layout), or by the chain (`chain`): the workspace's scope as a node — what it is, the leaf issues right in it as a dock, what else it holds as tabs, the selected one a node again. It nests a point alone: terms would leave nodes out of the tree. The search narrows its leaves, never what holds them.
+The team publishes every layout as a view under its name, set up in its config; a viewer's own is one of those set up otherwise. A view's logic (Starlark, [`tedi_script`](../tedi_script/README.md)) runs in each viewer's browser on what the view shows, badging its tab and its boxes; what it remembers is that viewer's, in their library. A view never changes its layout, and shows every box of it: which cards there are is the scope's and the search's alone. A layout boxes by a grouping's groups (grouping by nothing is no layout), or by the chain (`chain`): the workspace's scope as a node — what it is, the leaf issues right in it as a dock, what else it holds as tabs, the selected one a node again. It nests a point alone: terms would leave nodes out of the tree. The search narrows its leaves, never what holds them.
 
 Every tile of a workspace runs its lens; a facet's values and a click on a card's rewrite its search. A workspace's scope is a point of the [chain](#composition-rules), or terms: never both. A point covers what it holds or owns: an org its repos and those of the orgs it owns, a milestone everything it owns transitively, an issue its descendants; one nothing of which is on the board is said so. As text it is its GitHub URL, which no term starts as. A scope has a name only in the library: applied, it is its terms, and editing either later doesn't touch the other. The team's scopes are config; a viewer keeps their own beside them, never under a team scope's name.
 
@@ -174,11 +174,15 @@ tedi_md → tedi_core → tedi_task_primitives → tedi_task_operations → tedi
             ↑  │ │  ↑            ↑    ↑            ↑                                     ↑
    tedi_utils ─┘ │  │   tedi_adapters ┘    └ tedi_utils  │                                 tedi_eval
                  │  └─────────────→ tedi_hooks ─────────┘
+                 │                     ↑
+                 │                tedi_script
+                 │                     ↓
                  └───────────────────────────────────────→ tedi_web (client, wasm)
 ```
 - `tedi_md` — markdown primitives: owned pulldown_cmark `Events` ⇄ `String`.
 - `tedi_core` — the pure model: the primitives above (Issue/Blockers/Milestone), their locators/markers, and parse/serialize over `Events`. No IO, no async, no transport. A primitive cannot reach fs/network/app-state — the crate boundary enforces it. It builds for wasm (the web client runs the board model and reads conflicts): `v_utils` with `macros` only. Its `chain` is who owns what above the issue tree, `board` the board model — cards, query, order, grouping, scopes — and `workflow` the workflow tree; `tedi_task_operations::board` cards the store and edits through the sync, `tedi_task_operations::workflow` moves cards.
-- `tedi_hooks` — workflows as run: a workflow file parsed and checked, its hooks loaded (builtins, or C-ABI libraries) and called. A hook only asks; what lands is the operations' call.
+- `tedi_hooks` — workflows as run: a workflow parsed and checked, its hooks loaded (builtins, scripts, or C-ABI libraries) and called. A hook only asks; what lands is the operations' call.
+- `tedi_script` — Starlark a workflow's buckets and a board's views run on their inputs: a script's handlers loaded and called under caps, its writes buffered. No IO, no tedi deps; builds for wasm, where a view's logic runs.
 - `tedi_adapters` — transport at the edge: `GithubClient` and whom it acts as, the home, Clockify. Depends on core for what it carries.
 - `tedi_task_primitives` — what a stored issue *is*: local/remote sources+sinks, storage layout, path resolution, the `LazyIssue` loading protocol, the GitHub mock.
 - `tedi_task_operations` — what we *do* with issues: sync/merge/touch/conflict, sprint flows + per-sprint selection, per-issue Clockify.

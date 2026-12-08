@@ -2,7 +2,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { expect, type Page, test } from "@playwright/test";
 
-test.skip(({ viewport }) => viewport!.width < 768, "one tile at a time");
 test.describe.configure({ mode: "serial" }); // they edit the one GitHub every test reads
 
 const MOCK = "/tmp/tedi-e2e-specs/mock-state.json"; // stack.ts's

@@ -89,24 +89,24 @@ impl Hooks {
 	/// A library a workflow file names is found relative to the file.
 	pub fn load(spec: &Spec) -> Result<(Workflow, Self), LoadError> {
 		let named = match spec {
-			Spec::Inline(workflow) => return Self::new(workflow.clone(), None),
+			Spec::Inline(workflow) => return Self::try_new(workflow.clone(), None),
 			Spec::Named(named) => named,
 		};
 		match named.strip_prefix("preset:") {
 			Some(name) => {
 				let (_, src) = PRESETS.iter().find(|(n, _)| *n == name).ok_or_else(|| LoadError::Preset(name.into()))?;
-				Self::new(toml::from_str(src)?, None)
+				Self::try_new(toml::from_str(src)?, None)
 			}
 			None => {
 				let path = Path::new(named);
 				let src = std::fs::read_to_string(path).map_err(|e| LoadError::Read(path.into(), e))?;
-				Self::new(toml::from_str(&src)?, path.parent())
+				Self::try_new(toml::from_str(&src)?, path.parent())
 			}
 		}
 	}
 
 	/// `dir`: where a relative library path is relative to; none: no relative path is.
-	fn new(workflow: Workflow, dir: Option<&Path>) -> Result<(Workflow, Self), LoadError> {
+	fn try_new(workflow: Workflow, dir: Option<&Path>) -> Result<(Workflow, Self), LoadError> {
 		workflow.check()?;
 		let load = |named: &Named, role: Role, at: String| -> Result<Loaded1, LoadError> {
 			let hook: Box<dyn Hook> = match named {
