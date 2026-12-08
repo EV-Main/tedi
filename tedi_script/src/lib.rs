@@ -379,7 +379,9 @@ mod tests {
 		assert!(e.contains("handles no events"), "{e}");
 		let src = "def keep(c):\n    return c['repo'] == 'lib' or me in c['assignees']\ndef urgency(c):\n    return (c['importance'] or 0, now[:4])\n";
 		let p = Program::load(src, lens()).unwrap();
-		assert!(p.defines("keep") && p.defines("urgency") && !p.defines("me"));
+		assert!(p.defines("keep"));
+		assert!(p.defines("urgency"));
+		assert!(!p.defines("me"));
 		assert_eq!(p.apply("keep", &json!({"repo": "app", "assignees": ["ann"]})), Ok(json!(true)));
 		assert_eq!(p.apply("keep", &json!({"repo": "app", "assignees": []})), Ok(json!(false)));
 		assert_eq!(p.apply("urgency", &json!({"importance": 7})), Ok(json!([7, "2026"])));

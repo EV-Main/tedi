@@ -22,6 +22,12 @@ use super::{
 };
 use crate::api::{Item, Kept, Lens, LibraryEdit, WorkspacePart};
 
+const FIELDS: [&str; 12] = [
+	"title", "link", "labels", "assignees", "state", "states", "importance", "hours", "kind", "created", "updated", "body",
+];
+
+const KEEP: &str = "def keep(c):\n    return \"t:bug\" in c[\"labels\"]\n";
+const KEY: &str = "def urgency(c):\n    return (c[\"importance\"] or 0) / (c[\"hours\"] or 1)\n";
 #[component]
 pub(super) fn FilterBar() -> Element {
 	let ctx = use_context::<Ctx>();
@@ -653,12 +659,6 @@ fn Filters(lens: Lens) -> Element {
 	}
 }
 
-const FIELDS: [&str; 12] = [
-	"title", "link", "labels", "assignees", "state", "states", "importance", "hours", "kind", "created", "updated", "body",
-];
-const KEEP: &str = "def keep(c):\n    return \"t:bug\" in c[\"labels\"]\n";
-const KEY: &str = "def urgency(c):\n    return (c[\"importance\"] or 0) / (c[\"hours\"] or 1)\n";
-
 /// The lens's script under the search (Figma: LensScript): how many cards it keeps, the first it shows with what its
 /// first `fn:` key gives them, or where it fails.
 #[component]
@@ -763,7 +763,7 @@ fn said(value: &Computed) -> String {
 	match value {
 		Computed::Bool(b) => b.to_string(),
 		Computed::Number(n) if n.fract() == 0.0 => format!("{n:.0}"),
-		Computed::Number(n) => format!("{:.2}", n).trim_end_matches('0').to_string(),
+		Computed::Number(n) => format!("{n:.2}").trim_end_matches('0').to_string(),
 		Computed::Text(s) => s.clone(),
 		Computed::Tuple(items) => format!("({})", items.iter().map(said).collect::<Vec<_>>().join(", ")),
 	}

@@ -18,6 +18,9 @@ use crate::{
 	workflow::{State, Trees, WorkflowError},
 };
 
+/// Each `fn:` key's value of each card, by card index; `None`: unset.
+pub type Keys = HashMap<String, Vec<Option<Computed>>>;
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Card {
 	pub link: IssueLink,
@@ -630,9 +633,6 @@ pub enum SortKey {
 	/// `fn:<def>`: what the lens's script's `def` of that name gives each card.
 	Fn(String),
 }
-
-/// Each `fn:` key's value of each card, by card index; `None`: unset.
-pub type Keys = HashMap<String, Vec<Option<Computed>>>;
 
 /// A value a lens's script computed for a card. Two of different kinds don't compare: the client refuses a key mixing them.
 #[derive(Clone, Debug, PartialEq)]
