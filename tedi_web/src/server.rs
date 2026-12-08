@@ -30,14 +30,14 @@ use tedi_core::{
 	board::{Answer, Board, GroupBy, Hit, Holds, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
 	chain::Orgs,
 	conflict::{CommentEdit, Conflict, Edited, FieldEdit},
-	workflow::State,
+	workflow::{State, Workflow},
 };
 use tedi_task_operations::{
 	board::Reading,
 	github::client,
 	open_interactions::SyncMode,
 	reach::{Reach, Reached},
-	workflow::{MovedOn, Mover, Rejected, Workflows},
+	workflow::{MovedOn, Mover, Rejected, Spec, Workflows},
 };
 use tokio::sync::{Mutex, Notify, OnceCell, broadcast, mpsc};
 
@@ -181,7 +181,7 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 		people: match (&settings().viewer, &viewer) {
 			(Viewer::Header { .. }, Some(_)) => accounts::people()?,
 			(Viewer::Header { .. }, None) => BTreeMap::new(), // anonymous: who has an account here is not theirs to learn
-			(Viewer::Operator { .. }, _) => BTreeMap::new(), // the operator alone, whose login is `me`
+			(Viewer::Operator { .. }, _) => BTreeMap::new(),  // the operator alone, whose login is `me`
 		},
 		viewer,
 		accounts: matches!(s.viewer, Viewer::Header { .. }),
@@ -554,16 +554,11 @@ pub async fn shared(headers: &HeaderMap, link: ShareLink) -> Result<Shared> {
 
 pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: String) -> Result<String> {
 	let me = viewer(headers)?;
-	let s = settings();
-	let source = s
-		.source
-		.as_ref()
-		.ok_or_else(|| eyre!("this board names no `source` for its team config: there is nothing to propose to"))?;
 	let construction = {
 		let _held = LIBRARIES.lock().await;
 		kept(&read_library(&me)?, &item).ok_or_else(|| eyre!("{} is not kept", item.name()))?
 	};
-	let team = team_items(s);
+	let team = team_items(settings());
 	let (target, update) = match &onto {
 		Onto::Update(name) => (name.clone(), true),
 		Onto::New(name) => (name.clone(), false),
@@ -574,16 +569,6 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 		(false, Some(_)) => bail!("the team already has a {target}: update it, or name the new one otherwise"),
 		_ => {}
 	}
-	let caller = Caller::of(headers).await?;
-	let repo = *caller.reach.repo(source_repo(source)?)?; // proposed as the viewer, through their own connection
-	caller.act(async {
-	let client = tedi_task_operations::github::client::get()?;
-	let history = client.file_history(repo, &source.path, &source.branch).await?;
-	let head = history
-		.last()
-		.and_then(|c| c.content.clone())
-		.ok_or_else(|| eyre!("{} holds no {} on {}", source.repo, source.path, source.branch))?;
-	let content = proposed(&head, &target, update, &construction)?;
 	let lines: Vec<Change> = match team.get(&target_item) {
 		Some(theirs) => diff(theirs, &construction),
 		None => Vec::new(),
@@ -593,7 +578,6 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 		Shelf::Scopes => "scope",
 		Shelf::Workspaces => "workspace",
 	};
-	let title = format!("board: {} the {kind} {target}", if update { "update" } else { "add" });
 	let mut body = message.trim().to_string();
 	if !lines.is_empty() {
 		body.push_str("\n\n```diff\n");
@@ -602,19 +586,64 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 		}
 		body.push_str("```");
 	}
-	body.push_str(&format!("\n\nProposed from the board by {me}."));
-	let slug: String = target.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-	let proposal = tedi_task_operations::github::FileProposal {
-		base: source.branch.clone(),
-		head: format!("board/{me}/{slug}-{}", jiff::Timestamp::now().as_second()),
-		path: source.path.clone(),
-		content,
-		title,
-		body,
-	};
-	Ok(client.propose_file(repo, &proposal).await?)
+	let title = format!("board: {} the {kind} {target}", if update { "update" } else { "add" });
+	pull_request(headers, &me, &target, title, body, |head| proposed(head, &target, update, &construction)).await
+}
+
+/// The team's workflow `name` replaced by `workflow`, written out in the team's config, as a pull request on it; its url.
+pub async fn propose_workflow(headers: &HeaderMap, name: String, workflow: Workflow, message: String) -> Result<String> {
+	use toml_edit::{DocumentMut, Item as Toml};
+	let me = viewer(headers)?;
+	if !settings().workflows.trees.contains_key(&name) {
+		bail!("the team has no workflow {name}");
+	}
+	Workflows::load(&BTreeMap::from([(name.clone(), Spec::Inline(workflow.clone()))]))?; // its tree holds and its hooks load, as the board would load them
+	let written = toml::to_string(&workflow)?.parse::<DocumentMut>()?.as_table().clone();
+	let title = format!("board: write out the workflow {name}");
+	pull_request(headers, &me, &name, title, message.trim().to_string(), |head| {
+		let mut doc: DocumentMut = head.parse()?;
+		let workflows = doc
+			.get_mut("board")
+			.and_then(|b| b.get_mut("workflows"))
+			.and_then(Toml::as_table_like_mut)
+			.ok_or_else(|| eyre!("the config's head holds no `board.workflows`"))?;
+		if workflows.get(&name).is_none() {
+			bail!("the config's head holds no workflow {name}: it moved on since this board was deployed");
+		}
+		workflows.insert(&name, Toml::Table(written));
+		Ok(doc.to_string())
 	})
 	.await
+}
+
+/// A pull request onto the team's config, as `me` through their own connection, its content `write` made of the head's; its url.
+async fn pull_request(headers: &HeaderMap, me: &str, slug: &str, title: String, body: String, write: impl FnOnce(&str) -> Result<String>) -> Result<String> {
+	let source = settings()
+		.source
+		.as_ref()
+		.ok_or_else(|| eyre!("this board names no `source` for its team config: there is nothing to propose to"))?;
+	let caller = Caller::of(headers).await?;
+	let repo = *caller.reach.repo(source_repo(source)?)?;
+	caller
+		.act(async {
+			let client = tedi_task_operations::github::client::get()?;
+			let history = client.file_history(repo, &source.path, &source.branch).await?;
+			let head = history
+				.last()
+				.and_then(|c| c.content.clone())
+				.ok_or_else(|| eyre!("{} holds no {} on {}", source.repo, source.path, source.branch))?;
+			let slug: String = slug.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+			let proposal = tedi_task_operations::github::FileProposal {
+				base: source.branch.clone(),
+				head: format!("board/{me}/{slug}-{}", jiff::Timestamp::now().as_second()),
+				path: source.path.clone(),
+				content: write(&head)?,
+				title,
+				body: format!("{body}\n\nProposed from the board by {me}."),
+			};
+			Ok(client.propose_file(repo, &proposal).await?)
+		})
+		.await
 }
 
 /// What `CHANGES` carries.
@@ -972,8 +1001,7 @@ fn signed(headers: &HeaderMap) -> Result<Option<String>> {
 			Some(key) => key.to_str()?.to_string(),
 			None => return Ok(None),
 		},
-		Viewer::Operator { .. } =>
-			tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
+		Viewer::Operator { .. } => tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
 	};
 	plain(&key)?;
 	Ok(Some(key))
@@ -1128,6 +1156,9 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 		}
 		LibraryEdit::Drop { shelf, name } => {
 			let item = Item::new(shelf, name.clone());
+			if let Some(id) = library.ids.iter().find(|(_, i)| **i == item).map(|(id, _)| id.clone()) {
+				library.memos.remove(&id);
+			}
 			if !drop_kept(library, &item) {
 				bail!("{name} is not kept");
 			}
@@ -1239,6 +1270,13 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 			library.access.retain(|_, a| *a != Access::default());
 		}
 		LibraryEdit::Join(_) | LibraryEdit::Leave(_) | LibraryEdit::Joined { .. } => unreachable!("landed on its owner's library"),
+		LibraryEdit::Memo { view, memo } => {
+			let kept = matches!(library.ids.get(&view), Some(Item::View(_))) || settings().views.iter().any(|v| v.name == view); // the team's are named by their name
+			if !kept {
+				bail!("no view of id {view} is kept here");
+			}
+			library.memos.insert(view, memo);
+		}
 		LibraryEdit::Pull(item) => {
 			let Fetched { construction, upstream, .. } = fetched.expect("fetched for a pull");
 			let forked = library.forks.iter_mut().find(|f| f.item == item).expect("found before fetching");
@@ -1404,7 +1442,7 @@ fn kept_items(library: &Library) -> Vec<Item> {
 #[derive(serde::Deserialize)]
 struct Team {
 	#[serde(default)] // a commit may hold none
-	workflows: BTreeMap<String, String>,
+	workflows: BTreeMap<String, Spec>,
 	#[serde(default)] // a commit may hold none
 	views: Vec<View>,
 	#[serde(default)] // a commit may hold none
@@ -1440,6 +1478,7 @@ fn published<'a>(workflows: impl Iterator<Item = &'a String>, mut written: Vec<V
 				group_by: layout.clone(),
 				shown: Vec::new(), // nothing says what its cards show
 				boxes: Boxes::default(),
+				logic: None,
 			},
 		};
 		if view.group_by != layout {

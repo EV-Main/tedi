@@ -6,7 +6,7 @@ use tedi_core::{IssueLink, PrState, PullRequest};
 use tedi_task_operations::{
 	board::{self, Query},
 	reach::Reach,
-	workflow::Workflows,
+	workflow::{Spec, Workflows},
 };
 
 use crate::common::{Seed, TestContext, parse_virtual};
@@ -58,7 +58,7 @@ fn seed(ctx: &TestContext) {
 
 async fn shown(ctx: &TestContext, queries: &[&str]) -> String {
 	ctx.set_issues_dir_override();
-	let workflows = Workflows::load(&[("kanban".to_string(), "preset:kanban".to_string())].into()).unwrap();
+	let workflows = Workflows::load(&[("kanban".to_string(), Spec::Named("preset:kanban".to_string()))].into()).unwrap();
 	let board = board::load(&Reach::All, &workflows.trees).await.unwrap();
 	let mut out = Vec::new();
 	for q in queries {
@@ -124,7 +124,7 @@ async fn pull_requests_holds_an_issue_once_a_pull_request_moves_it() {
 
 	assert!(out.status.success(), "stderr: {}", out.stderr);
 	ctx.set_issues_dir_override();
-	let workflows = Workflows::load(&[("pull_requests".to_string(), "preset:pull_requests".to_string())].into()).unwrap();
+	let workflows = Workflows::load(&[("pull_requests".to_string(), Spec::Named("preset:pull_requests".to_string()))].into()).unwrap();
 	let board = board::load(&Reach::All, &workflows.trees).await.unwrap();
 	let mut issues: Vec<String> = board
 		.cards

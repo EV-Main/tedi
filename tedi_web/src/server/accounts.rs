@@ -172,11 +172,7 @@ pub(super) async fn pull(key: &str, only: Option<&str>) -> Result<()> {
 		let listed = github::client::acting(actor.clone(), tedi_task_operations::pull::heads(&scope)).await;
 		let pulled = match &listed {
 			Ok(repos) => {
-				let own: Vec<RepoHead> = repos
-					.iter()
-					.filter(|r| only.is_none_or(|o| o.eq_ignore_ascii_case(&r.repo.to_string())))
-					.cloned()
-					.collect();
+				let own: Vec<RepoHead> = repos.iter().filter(|r| only.is_none_or(|o| o.eq_ignore_ascii_case(&r.repo.to_string()))).cloned().collect();
 				github::client::acting(actor.clone(), tedi_task_operations::pull::pull_listed(&own, &settings().workflows, Timestamp::now())).await
 			}
 			Err(e) => Err(eyre!("{e}")),

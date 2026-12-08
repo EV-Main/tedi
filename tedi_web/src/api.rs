@@ -11,7 +11,7 @@ use tedi_core::{
 	board::{Answer, GroupBy, Listing, Order, Query, Scope, Shown, Slice, Sort, SortKey, Thread},
 	chain::{Orgs, Point},
 	conflict::{CommentEdit, Edited, FieldEdit},
-	workflow::{State, Trees},
+	workflow::{State, Trees, Workflow},
 };
 use tilers::core::Band;
 
@@ -97,6 +97,9 @@ pub struct View {
 	pub shown: Vec<Shown>,
 	#[serde(flatten)]
 	pub boxes: Boxes,
+	/// Starlark run on what the view shows, in each viewer's browser (`tedi_script`): its badges.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub logic: Option<String>,
 }
 impl View {
 	pub fn set(&mut self, part: ViewPart) {
@@ -105,6 +108,7 @@ impl View {
 			ViewPart::Arrangement { of: None, band, layout } => _ = self.boxes.arrangement.insert(band, layout),
 			ViewPart::Arrangement { of: Some(node), band, layout } => _ = self.boxes.nodes.entry(node).or_default().insert(band, layout),
 			ViewPart::Tints(tints) => self.boxes.tints = tints,
+			ViewPart::Logic(logic) => self.logic = logic,
 		}
 	}
 }
@@ -174,6 +178,9 @@ pub struct Library {
 	/// Who each of the viewer's own workspaces is shared with, where it is.
 	#[serde(default)]
 	pub access: BTreeMap<String, Access>,
+	/// What each view's logic last remembered for this viewer, by the view's id.
+	#[serde(default)]
+	pub memos: BTreeMap<String, serde_json::Value>,
 }
 impl Library {
 	/// `name` as last edited: the viewer's own, or the team's.
@@ -227,6 +234,7 @@ impl Default for Library {
 			autosaved: BTreeMap::new(),
 			received: Vec::new(),
 			access: BTreeMap::new(),
+			memos: BTreeMap::new(),
 		}
 	}
 }
@@ -600,6 +608,12 @@ pub fn diff(from: &Construction, to: &Construction) -> Vec<Change> {
 			}
 			sets("field: ", &a.shown, &b.shown, &mut push);
 			boxes(&a.boxes, &b.boxes, &mut push);
+			match (&a.logic, &b.logic) {
+				(None, Some(_)) => push(Sign::Added, "logic".into()),
+				(Some(_), None) => push(Sign::Removed, "logic".into()),
+				(Some(x), Some(y)) if x != y => push(Sign::Changed, "logic".into()),
+				_ => {}
+			}
 		}
 		(Construction::Scope(a), Construction::Scope(b)) => {
 			fn walk(at: &str, a: Option<&Scope>, b: Option<&Scope>, push: &mut dyn FnMut(Sign, String)) {
@@ -650,6 +664,7 @@ pub enum ViewPart {
 		layout: String,
 	},
 	Tints(Tints),
+	Logic(Option<String>),
 }
 
 /// Each replaces `name` whole.
@@ -723,6 +738,11 @@ pub enum LibraryEdit {
 	Joined {
 		id: String,
 		part: WorkspacePart,
+	},
+	/// What the logic of the view of id `view` remembers for this viewer.
+	Memo {
+		view: String,
+		memo: serde_json::Value,
 	},
 }
 
@@ -893,6 +913,12 @@ pub async fn share(item: Item, bands: Vec<Band>) -> Result<ShareLink, ServerFnEr
 #[post("/api/shared", headers: HeaderMap)]
 pub async fn shared(link: ShareLink) -> Result<Shared, ServerFnError> {
 	crate::server::shared(&headers, link).await.map_err(failed)
+}
+
+/// The team's workflow `name` written out as `workflow`, as a pull request onto the team's config; its url.
+#[post("/api/propose/workflow", headers: HeaderMap)]
+pub async fn propose_workflow(name: String, workflow: Workflow, message: String) -> Result<String, ServerFnError> {
+	crate::server::propose_workflow(&headers, name, workflow, message).await.map_err(failed)
 }
 
 /// The viewer's `item` as a pull request onto the team's config; its url.

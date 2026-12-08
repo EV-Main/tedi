@@ -16,6 +16,23 @@ tints = { triage = "orange", selected = "blue", in_progress = "blue", in_review 
 name = "pull_requests"
 group_by = "state:pull_requests"
 shown = ["repo", "number", "assignees", "importance", "hours", "type", "labels", "blockers", "prs", "updated"]
+logic = '''
+def on_changed(ctx):
+    ctx.badge(len(ctx.cards("state:pull_requests/review")))
+'''
+
+[[board.views]]
+name = "mine"
+group_by = "state:kanban"
+shown = ["repo", "number", "importance", "hours", "type", "labels", "blockers", "prs", "updated"]
+logic = '''
+def on_seen(ctx):
+    ctx.remember([c["link"] for c in ctx.cards("assignee:@me")])
+
+def on_changed(ctx):
+    seen = ctx.memo or []
+    ctx.badge(len([c for c in ctx.cards("assignee:@me") if c["link"] not in seen]))
+'''
 
 [[board.views]]
 name = "repo"

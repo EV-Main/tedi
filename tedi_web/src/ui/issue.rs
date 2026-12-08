@@ -200,7 +200,7 @@ fn summon(root: Signal<Option<web_sys::Element>>, key: &str) {
 pub(super) fn IssueTab(link: IssueLink) -> Element {
 	let ctx = use_context::<Ctx>();
 	let title = ctx.card(&link).map_or_else(|| format!("#{}", link.number()), |c| format!("#{} {}", link.number(), c.title));
-	ctx.tab_label(Glyph::Issue, &title)
+	ctx.tab_label(Glyph::Issue, &title, None)
 }
 
 /// Its status, closing it, and whose sub-issue it is.

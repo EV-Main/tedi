@@ -1,0 +1,23 @@
+[package]
+name = "tedi_script"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Starlark a workflow's buckets and a board's views run on their inputs"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+allocative.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+starlark.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] } # starlark's hashing, in the browser
+
+[dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+[lints]
+workspace = true

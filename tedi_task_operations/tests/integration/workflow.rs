@@ -334,3 +334,31 @@ async fn a_c_hook_buffers_an_edit_that_lands() {
 	{"flow":{"1":"done"}}
 	"#);
 }
+
+/// A script spelling out a builtin makes the edits the builtin does.
+#[tokio::test]
+async fn a_script_hook_edits_as_the_builtin_it_spells_out() {
+	let moved = async |hook: &str| {
+		let ctx = TestContext::build();
+		let flow = ctx.xdg.inner.root.join("flow.toml");
+		std::fs::write(
+			&flow,
+			format!("intake = \"todo\"\n\n[[buckets]]\nname = \"todo\"\n\n[[buckets]]\nname = \"done\"\non_enter = [{hook}]\n"),
+		)
+		.unwrap();
+		let issue = ctx.consensus(&parse_virtual(ISSUE), Some(Seed::new(-100))).await;
+		ctx.remote(&parse_virtual(ISSUE), Some(Seed::new(100)));
+		configure(&ctx, &format!("[board]\nviews = []\nworkflows = {{ flow = {:?} }}\n", flow.display().to_string()));
+		let out = ctx.run(&["--mock", "move", URL, "flow/done"]);
+		assert!(out.status.success(), "stderr: {}", out.stderr);
+		format!("{}{}", read_issue_file(&ctx.resolve_issue_path(&issue)), states(&ctx, "o/r"))
+	};
+	let builtin = moved(r#"{ builtin = "status", status = "done" }"#).await;
+	let script = moved(r#"{ script = "def on_enter(ctx):\n    ctx.edit('state', ctx.params['checkbox'])\n", checkbox = "x" }"#).await;
+	assert_eq!(script, builtin);
+	insta::assert_snapshot!(script, @r#"
+	- [x] Task <!-- @mock_user https://github.com/o/r/issues/1 -->
+	  body
+	{"flow":{"1":"done"}}
+	"#);
+}

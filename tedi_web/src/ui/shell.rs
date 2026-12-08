@@ -63,7 +63,10 @@ fn Shelves() -> Element {
 			current: open.as_ref() == Some(name),
 			meta: bands(tiles),
 			faces: match (own, library.access.get(name)) {
-				(Some(_), Some(Access { members, .. })) if !members.is_empty() => [setup.viewer.clone().expect("one signed out keeps no workspace")].into_iter().chain(members.keys().cloned()).collect(),
+				(Some(_), Some(Access { members, .. })) if !members.is_empty() => [setup.viewer.clone().expect("one signed out keeps no workspace")]
+					.into_iter()
+					.chain(members.keys().cloned())
+					.collect(),
 				_ => Vec::new(),
 			},
 		})

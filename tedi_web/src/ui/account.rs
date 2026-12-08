@@ -24,7 +24,13 @@ pub(super) fn AccountPanel() -> Element {
 	let body = match &*account.read() {
 		None => rsx! { span { class: "text-body text-ink-soft", "…" } },
 		Some(Err(e)) => rsx! { span { class: "text-body text-accent-error", "{e}" } },
-		Some(Ok(Account { login, unusable, manage, consent, scopes })) => rsx! {
+		Some(Ok(Account {
+			login,
+			unusable,
+			manage,
+			consent,
+			scopes,
+		})) => rsx! {
 			Part { title: "GitHub", about: "The GitHub connected to your account: what it reaches is what you see here, and what you do there is done as you. Its token stays with your account.",
 				div { class: "flex h-7 items-center gap-2",
 					match (login, unusable) {

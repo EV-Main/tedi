@@ -168,6 +168,12 @@ pub enum Hook {
 		#[serde(flatten)]
 		params: serde_json::Map<String, serde_json::Value>,
 	},
+	/// Starlark defining the handler of the hook's place (`tedi_script`).
+	Script {
+		script: String,
+		#[serde(flatten)]
+		params: serde_json::Map<String, serde_json::Value>,
+	},
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -249,6 +249,7 @@ fn views_of(columns: &ColumnLayouts, library: &mut Library, settings: &Settings)
 				tints: kept.tints.clone(),
 				..Default::default()
 			},
+			logic: None,
 		};
 		put(library, &Item::View(name), Construction::View(view));
 	}
@@ -325,6 +326,7 @@ impl OldView {
 			group_by: self.group_by.clone(),
 			shown: self.shown.clone(),
 			boxes,
+			logic: None,
 		}
 	}
 }
@@ -501,6 +503,7 @@ impl OldLibrary {
 			recent: self.recent.clone(),
 			received,
 			access: BTreeMap::new(), // shared with nobody before sharing was
+			memos: BTreeMap::new(),  // no view had logic before
 		})
 	}
 }

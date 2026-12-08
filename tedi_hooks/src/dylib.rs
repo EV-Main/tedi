@@ -50,18 +50,8 @@ static HOST: TediHost = TediHost {
 
 impl Hook for Dylib {
 	fn call(&self, ctx: &Ctx, out: &mut Buffer) -> Result<(), String> {
-		let mut context = serde_json::json!({
-			"card": ctx.card,
-			"params": ctx.params,
-			"workflow": ctx.workflow,
-			"now": ctx.now,
-		});
-		match &ctx.at {
-			Moment::Entering { from, to, mover } => context["move"] = serde_json::json!({ "from": from, "to": to, "mover": mover }),
-			Moment::Pulled { current } => context["current"] = serde_json::json!(current),
-		}
 		let mut call = TediCall {
-			context: context.to_string(),
+			context: serde_json::Value::Object(ctx.read()).to_string(),
 			entering: matches!(ctx.at, Moment::Entering { .. }),
 			edits: Vec::new(),
 			rejected: None,
@@ -80,12 +70,7 @@ impl Hook for Dylib {
 		if !call.misuse.is_empty() {
 			return Err(call.misuse.join("; "));
 		}
-		for (field, value) in call.edits {
-			out.edit(field.parse().map_err(|_| format!("no field {field:?}"))?, value)?;
-		}
-		out.rejected = call.rejected;
-		out.move_to = call.move_to.map(|p| p.parse()).transpose().map_err(|e| format!("move_to: {e}"))?;
-		Ok(())
+		out.ask(call.edits, call.rejected, call.move_to)
 	}
 }
 
