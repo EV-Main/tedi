@@ -121,6 +121,11 @@ fn attempts() -> Vec<(&'static str, &'static str, Option<Value>)> {
 		("POST", "/api/share", Some(json!({ "item": item, "bands": [] }))),
 		("POST", "/api/shared", Some(json!({ "link": "/l/view/alice/hers@1" }))),
 		("POST", "/api/propose", Some(json!({ "item": item, "onto": { "New": "x" }, "message": "" }))),
+		(
+			"POST",
+			"/api/propose/workflow",
+			Some(json!({ "name": "kanban", "workflow": { "buckets": [{ "name": "x" }] }, "message": "" })),
+		),
 	]
 }
 
@@ -331,7 +336,7 @@ fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
 		let (status, answer) = call(port, method, path, None, body.clone());
 		assert!(!answer.contains("Secret"), "{path}: {answer}");
 		assert!(!answer.contains("Team task"), "{path}: {answer}");
-		if REFUSED.contains(&path) || ["/api/library/edit", "/api/share", "/api/propose"].contains(&path) {
+		if REFUSED.contains(&path) || ["/api/library/edit", "/api/share", "/api/propose", "/api/propose/workflow"].contains(&path) {
 			assert_ne!(status, 200, "{path} {body:?}: {answer}");
 		}
 	}

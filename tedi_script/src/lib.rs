@@ -16,9 +16,9 @@ use starlark::{
 };
 
 /// Calls and loop iterations one load or one call runs: past it, it fails.
-pub const TICKS: u64 = 2_000_000;
+const TICKS: u64 = 2_000_000;
 /// What one load or one call's heap may hold: past it, it fails.
-pub const HEAP: usize = 16 << 20;
+const HEAP: usize = 16 << 20;
 /// Frames deep.
 const STACK: usize = 100;
 
@@ -34,7 +34,7 @@ pub enum Role {
 	View,
 }
 impl Role {
-	pub fn events(self) -> &'static [Event] {
+	fn events(self) -> &'static [Event] {
 		match self {
 			Role::Workflow => &[Event::OnEnter, Event::OnPull],
 			Role::View => &[Event::OnChanged, Event::OnSeen],
@@ -294,7 +294,7 @@ mod tests {
 
 	#[test]
 	fn an_unknown_handler_fails_at_load() {
-		let e = Program::load("def on_enterr(ctx):\n    pass\n", Role::Workflow).err().expect("refused");
+		let e = Program::load("def on_enterr(ctx):\n    pass\n", Role::Workflow).err().expect("refused"); // a program has no Debug to show
 		assert!(e.contains("on_enterr is no event of a workflow"), "{e}");
 		assert!(Program::load("def on_seen(ctx):\n    pass\n", Role::Workflow).is_err());
 		assert!(Program::load("on_seen = 1\n", Role::View).is_err());
@@ -307,21 +307,21 @@ mod tests {
 	fn caps_end_a_run() {
 		let forever = Program::load("def on_changed(ctx):\n    for i in range(1000000000):\n        pass\n", Role::View).unwrap();
 		let cards = || -> Option<Cards> { Some(Box::new(|_| Ok(json!([])))) };
-		let e = forever.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		let e = forever.call(Event::OnChanged, Map::new(), cards()).expect_err("capped");
 		assert!(e.contains("ticks"), "{e}");
 		let nested = Program::load(
 			"def on_changed(ctx):\n    xs = list(range(1000))\n    ctx.badge(len([1 for a in xs for b in xs for c in xs if False]))\n",
 			Role::View,
 		)
 		.unwrap();
-		let e = nested.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		let e = nested.call(Event::OnChanged, Map::new(), cards()).expect_err("capped");
 		assert!(e.contains("ticks"), "{e}");
 		let greedy = Program::load(
 			"def on_changed(ctx):\n    x = []\n    for i in range(100000):\n        x.append('x' * 1000 + str(i))\n",
 			Role::View,
 		)
 		.unwrap();
-		let e = greedy.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		let e = greedy.call(Event::OnChanged, Map::new(), cards()).expect_err("capped");
 		assert!(e.contains("Heap memory limit"), "{e}");
 		assert!(Program::load("def f(n):\n    return f(n + 1)\nx = f(0)\n", Role::View).is_err());
 	}
@@ -334,7 +334,7 @@ mod tests {
 		assert_eq!(writes.edits, [("state".to_string(), "done".to_string())]);
 		assert!(p.call(Event::OnEnter, attrs(json!({"card": {"title": "x"}, "params": {"to": "done"}})), None).is_err());
 		let pull = Program::load("def on_pull(ctx):\n    ctx.edit('title', 'x')\n", Role::Workflow).unwrap();
-		let e = pull.call(Event::OnPull, Map::new(), None).err().expect("refused");
+		let e = pull.call(Event::OnPull, Map::new(), None).expect_err("refused");
 		assert!(e.contains("only on_enter"), "{e}");
 	}
 
