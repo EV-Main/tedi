@@ -444,6 +444,7 @@ impl OldLibrary {
 						scope: Slice::Terms(scope.clone()),
 						search: view.query.parse().expect("only its words make it no terms"),
 						sort: view.sort.clone(),
+						script: None,
 					};
 					workspaces.insert(name, Workspace { tiles: Arrangement::new(), lens });
 				}
@@ -495,6 +496,7 @@ impl OldLibrary {
 			views,
 			workspaces,
 			scopes,
+			filters: BTreeMap::new(),
 			drafts,
 			locked: screen.locked.clone(),
 			favorites: self.favorites.clone(),

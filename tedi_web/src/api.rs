@@ -37,6 +37,7 @@ pub struct Setup {
 	pub workflows: Trees,
 	pub orgs: Orgs,
 	pub scopes: BTreeMap<String, Scope>,
+	pub filters: BTreeMap<String, Lens>,
 	/// The team's: one a layout, under its name, then the rest.
 	pub views: Vec<View>,
 	/// The team's workspaces, offered beside each viewer's own.
@@ -119,6 +120,9 @@ pub struct Lens {
 	pub scope: Slice,
 	pub search: Query,
 	pub sort: Order,
+	/// Starlark run on each card in the viewer's browser (`tedi_script`): its `keep`, and the `fn:` keys of `sort`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub script: Option<String>,
 }
 impl Default for Lens {
 	fn default() -> Self {
@@ -126,6 +130,7 @@ impl Default for Lens {
 			scope: Slice::default(),
 			search: Query::default(),
 			sort: vec![Sort { by: SortKey::Rank, reversed: false }].into(), // the query's own order
+			script: None,
 		}
 	}
 }
@@ -142,6 +147,8 @@ impl Workspace {
 			WorkspacePart::Scope(scope) => self.lens.scope = scope,
 			WorkspacePart::Search(search) => self.lens.search = search,
 			WorkspacePart::Sort(sort) => self.lens.sort = sort,
+			WorkspacePart::Script(script) => self.lens.script = script,
+			WorkspacePart::Lens(lens) => self.lens = lens,
 		}
 	}
 }
@@ -155,6 +162,8 @@ pub struct Library {
 	pub workspaces: BTreeMap<String, Workspace>,
 	/// Beside the team's, never named as one of theirs.
 	pub scopes: BTreeMap<String, Scope>,
+	#[serde(default)]
+	pub filters: BTreeMap<String, Lens>,
 	pub drafts: Drafts,
 	/// The views whose columns are locked.
 	#[serde(default)]
@@ -225,6 +234,7 @@ impl Default for Library {
 			views: BTreeMap::new(),
 			workspaces: BTreeMap::from([(first, Workspace::default())]),
 			scopes: BTreeMap::new(),
+			filters: BTreeMap::new(),
 			drafts: Drafts::default(),
 			locked: BTreeSet::new(),
 			favorites: BTreeSet::new(),
@@ -308,6 +318,7 @@ pub enum Item {
 	View(String),
 	/// Its path: names ` / `-joined.
 	Scope(String),
+	Filter(String),
 	Workspace(String),
 }
 impl Item {
@@ -316,6 +327,7 @@ impl Item {
 			Shelf::Views => Item::View(name),
 			Shelf::Workspaces => Item::Workspace(name),
 			Shelf::Scopes => Item::Scope(name),
+			Shelf::Filters => Item::Filter(name),
 		}
 	}
 
@@ -323,18 +335,19 @@ impl Item {
 		match self {
 			Item::View(_) => Shelf::Views,
 			Item::Scope(_) => Shelf::Scopes,
+			Item::Filter(_) => Shelf::Filters,
 			Item::Workspace(_) => Shelf::Workspaces,
 		}
 	}
 
 	pub fn name(&self) -> &str {
 		match self {
-			Item::View(n) | Item::Scope(n) | Item::Workspace(n) => n,
+			Item::View(n) | Item::Scope(n) | Item::Filter(n) | Item::Workspace(n) => n,
 		}
 	}
 }
 
-/// A kind of library object; as a link's segment `view`, `scope`, `ws`.
+/// A kind of library object; as a link's segment `view`, `scope`, `filter`, `ws`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, strum::Display, strum::EnumIter, strum::EnumString)]
 pub enum Shelf {
 	#[strum(serialize = "view")]
@@ -343,6 +356,8 @@ pub enum Shelf {
 	Workspaces,
 	#[strum(serialize = "scope")]
 	Scopes,
+	#[strum(serialize = "filter")]
+	Filters,
 }
 
 /// Whose a library object is.
@@ -366,11 +381,13 @@ impl std::fmt::Display for Owner {
 pub enum Construction {
 	View(View),
 	Scope(Scope),
+	/// A lens, named only here: applied, it is the workspace's.
+	Filter(Lens),
 	Workspace(Workspace),
 }
 
 /// Every object these hold, a scope at each of its paths.
-pub fn constructions(views: &[View], scopes: &BTreeMap<String, Scope>, workspaces: &BTreeMap<String, Workspace>) -> BTreeMap<Item, Construction> {
+pub fn constructions(views: &[View], scopes: &BTreeMap<String, Scope>, filters: &BTreeMap<String, Lens>, workspaces: &BTreeMap<String, Workspace>) -> BTreeMap<Item, Construction> {
 	fn walk(at: &str, scopes: &BTreeMap<String, Scope>, out: &mut BTreeMap<Item, Construction>) {
 		for (name, scope) in scopes {
 			let path = if at.is_empty() { name.clone() } else { format!("{at} / {name}") };
@@ -380,6 +397,7 @@ pub fn constructions(views: &[View], scopes: &BTreeMap<String, Scope>, workspace
 	}
 	let mut out: BTreeMap<Item, Construction> = views.iter().map(|v| (Item::View(v.name.clone()), Construction::View(v.clone()))).collect();
 	walk("", scopes, &mut out);
+	out.extend(filters.iter().map(|(n, l)| (Item::Filter(n.clone()), Construction::Filter(l.clone()))));
 	out.extend(workspaces.iter().map(|(n, w)| (Item::Workspace(n.clone()), Construction::Workspace(w.clone()))));
 	out
 }
@@ -401,7 +419,7 @@ pub struct Forked {
 	pub upstream: Upstream,
 }
 
-/// `/l/{view|scope|ws}/{owner}/{name}@{version}?bands=md,xl`: one version of a library object, read-only
+/// `/l/{view|scope|filter|ws}/{owner}/{name}@{version}?bands=md,xl`: one version of a library object, read-only
 /// to whoever opens it until they fork it.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "String")]
@@ -601,6 +619,19 @@ pub fn diff(from: &Construction, to: &Construction) -> Vec<Change> {
 	fn clauses(query: &impl ToString) -> Vec<String> {
 		query.to_string().split_whitespace().map(str::to_string).collect()
 	}
+	fn lenses(a: &Lens, b: &Lens, push: &mut dyn FnMut(Sign, String)) {
+		sets("scope ", clauses(&a.scope), clauses(&b.scope), push);
+		sets("search ", clauses(&a.search), clauses(&b.search), push);
+		if a.sort != b.sort {
+			push(Sign::Changed, format!("sort {} → {}", a.sort, b.sort));
+		}
+		match (&a.script, &b.script) {
+			(None, Some(_)) => push(Sign::Added, "script".into()),
+			(Some(_), None) => push(Sign::Removed, "script".into()),
+			(Some(x), Some(y)) if x != y => push(Sign::Changed, "script".into()),
+			_ => {}
+		}
+	}
 	match (from, to) {
 		(Construction::View(a), Construction::View(b)) => {
 			if a.group_by != b.group_by {
@@ -633,12 +664,9 @@ pub fn diff(from: &Construction, to: &Construction) -> Vec<Change> {
 			}
 			walk("", Some(a), Some(b), &mut push);
 		}
+		(Construction::Filter(a), Construction::Filter(b)) => lenses(a, b, &mut push),
 		(Construction::Workspace(a), Construction::Workspace(b)) => {
-			sets("scope ", clauses(&a.lens.scope), clauses(&b.lens.scope), &mut push);
-			sets("search ", clauses(&a.lens.search), clauses(&b.lens.search), &mut push);
-			if a.lens.sort != b.lens.sort {
-				push(Sign::Changed, format!("sort {} → {}", a.lens.sort, b.lens.sort));
-			}
+			lenses(&a.lens, &b.lens, &mut push);
 			arrangements("", &a.tiles, &b.tiles, &mut push);
 		}
 		(from, to) => panic!("a diff compares one kind: {from:?} against {to:?}"),
@@ -648,10 +676,16 @@ pub fn diff(from: &Construction, to: &Construction) -> Vec<Change> {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum WorkspacePart {
-	Tiles { band: Band, layout: String },
+	Tiles {
+		band: Band,
+		layout: String,
+	},
 	Scope(Slice),
 	Search(Query),
 	Sort(Order),
+	Script(Option<String>),
+	/// All of it at once: a filter applied.
+	Lens(Lens),
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -673,6 +707,7 @@ pub enum Kept {
 	View(View),
 	Workspace { name: String, workspace: Workspace },
 	Scope { name: String, scope: Scope },
+	Filter { name: String, lens: Lens },
 }
 
 /// One change to a library, each touching only what it names, so two tabs of one viewer don't undo each other.

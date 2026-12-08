@@ -119,6 +119,9 @@ pub struct Board {
 	/// Named slices of the team's repos, nesting narrower ones (`[board.scopes.web.tooling] repos = ["EV-Main/tilers"]`).
 	#[serde(default)] // a board may have none
 	pub scopes: BTreeMap<String, tedi_task_operations::board::Scope>,
+	/// Lenses every viewer is offered, each applied whole (`[board.filters.mine] search = "assignee:@me"`).
+	#[serde(default)] // a board may have none
+	pub filters: BTreeMap<String, tedi_web::api::Lens>,
 	/// Workspaces every viewer is offered (`tiles = { Xl = "<tilers layout>" }`, `lens = { scope = "repo:EV-Main/*", search = "is:open", sort = "rank" }`).
 	#[serde(default)] // a board may have none
 	pub workspaces: BTreeMap<String, tedi_web::api::Workspace>,
@@ -126,7 +129,7 @@ pub struct Board {
 	pub source: Option<tedi_web::Source>,
 }
 impl Board {
-	/// Its workflows, loaded with their hooks; every workflow a view or a workspace's lens names is among them.
+	/// Its workflows, loaded with their hooks; every workflow a view, a filter or a workspace's lens names is among them.
 	pub fn workflows(&self) -> color_eyre::Result<Workflows> {
 		use color_eyre::eyre::bail;
 		use tedi_task_operations::board::{Facet, GroupBy, Shown, Slice, SortKey};
@@ -143,8 +146,8 @@ impl Board {
 				bail!("the view {} names the workflow {w}, and `board.workflows` doesn't", view.name);
 			}
 		}
-		for (name, workspace) in &self.workspaces {
-			let lens = &workspace.lens;
+		let lenses = self.workspaces.iter().map(|(name, w)| (format!("the workspace {name}'s lens"), &w.lens));
+		for (name, lens) in lenses.chain(self.filters.iter().map(|(name, lens)| (format!("the filter {name}"), lens))) {
 			let mut named: Vec<String> = lens
 				.sort
 				.keys()
@@ -157,7 +160,7 @@ impl Board {
 				workflow.to_string()
 			}));
 			if let Some(w) = named.into_iter().find(|w| !loaded.trees.contains_key(w)) {
-				bail!("the workspace {name}'s lens names the workflow {w}, and `board.workflows` doesn't");
+				bail!("{name} names the workflow {w}, and `board.workflows` doesn't");
 			}
 		}
 		Ok(loaded)

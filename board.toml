@@ -54,6 +54,15 @@ name = "importance"
 group_by = "importance"
 shown = ["repo", "number", "assignees", "hours", "type", "labels", "blockers", "prs", "updated"]
 
+[board.filters.urgent]
+scope = ""
+search = "is:open"
+sort = "-fn:urgency,rank"
+script = '''
+def urgency(c):
+    return (c["importance"] or 0) / (c["hours"] or 1)
+'''
+
 [[board.views]]
 name = "chain"
 group_by = "chain"

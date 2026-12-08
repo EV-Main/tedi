@@ -51,6 +51,7 @@ pub(super) enum Glyph {
 	Bullets,
 	Numbers,
 	Tasks,
+	Filter,
 }
 impl Glyph {
 	fn paths(self) -> &'static str {
@@ -138,6 +139,8 @@ impl Glyph {
 				r#"<g transform="scale(0.666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 4h-9"/><path d="M14 20H5"/><path d="M15 4 9 20"/></g>"#,
 			Glyph::Quote =>
 				r#"<g transform="scale(0.666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 6H3"/><path d="M21 12H8"/><path d="M21 18H8"/><path d="M3 12v6"/></g>"#,
+			Glyph::Filter =>
+				r#"<path d="M14.6667 2H1.33334L6.66667 8.30667V12.6667L9.33334 14V8.30667L14.6667 2Z" stroke-width="1.33333" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 			Glyph::Code =>
 				r#"<g transform="scale(0.666667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></g>"#,
 			Glyph::Bullets =>

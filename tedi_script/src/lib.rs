@@ -26,18 +26,21 @@ const STACK: usize = 100;
 pub type Cards = Box<dyn Fn(Option<&str>) -> Result<Json, String>>;
 
 /// Who runs a program, and so which events it may handle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Role {
 	/// A workflow's hook, on the server.
 	Workflow,
 	/// A view's, in the viewer's browser.
 	View,
+	/// A lens's, in the viewer's browser: no events, its defs each take a card. `me` and `now` are its globals.
+	Lens { me: Option<String>, now: String },
 }
 impl Role {
-	fn events(self) -> &'static [Event] {
+	fn events(&self) -> &'static [Event] {
 		match self {
 			Role::Workflow => &[Event::OnEnter, Event::OnPull],
 			Role::View => &[Event::OnChanged, Event::OnSeen],
+			Role::Lens { .. } => &[],
 		}
 	}
 }
@@ -101,8 +104,12 @@ impl Program {
 			enable_load: false,
 			..Dialect::Standard
 		};
-		let ast = AstModule::parse(name(role), src.to_owned(), &dialect).map_err(|e| e.to_string())?;
+		let ast = AstModule::parse(name(&role), src.to_owned(), &dialect).map_err(|e| e.to_string())?;
 		let module = Module::with_temp_heap(|module| {
+			if let Role::Lens { me, now } = &role {
+				module.set("me", module.heap().alloc(me.as_deref().map_or(Json::Null, Json::from)));
+				module.set("now", module.heap().alloc(now.as_str()));
+			}
 			{
 				let mut eval = Evaluator::new(&module);
 				capped(&mut eval);
@@ -115,7 +122,8 @@ impl Program {
 				}
 				let events = role.events().iter().map(|e| e.name()).collect::<Vec<_>>().join(", ");
 				match role.events().iter().find(|e| e.name() == name) {
-					None => return Err(format!("{name} is no event of a {}: {events}", self::name(role))),
+					None if events.is_empty() => return Err(format!("{name}: a {} handles no events, each def of it takes a card", self::name(&role))),
+					None => return Err(format!("{name} is no event of a {}: {events}", self::name(&role))),
 					Some(_) if module.get(name).expect("listed").get_type() != "function" => return Err(format!("{name} is no def")),
 					Some(_) => {}
 				}
@@ -126,12 +134,34 @@ impl Program {
 	}
 
 	pub fn handles(&self, event: Event) -> bool {
-		self.module.get_option(event.name()).expect("a frozen module reads").is_some()
+		self.defines(event.name())
+	}
+
+	/// Whether it has a top-level `def` of this name.
+	pub fn defines(&self, def: &str) -> bool {
+		self.module.get_option(def).expect("a frozen module reads").is_some_and(|v| v.value().get_type() == "function")
+	}
+
+	/// A lens's `def` called on `card`, under the caps a call runs under.
+	pub fn apply(&self, def: &str, card: &Json) -> Result<Json, String> {
+		assert!(matches!(self.role, Role::Lens { .. }), "only a lens's defs take a card");
+		if !self.defines(def) {
+			return Err(format!("no def {def}"));
+		}
+		Module::with_temp_heap(|module| {
+			let mut eval = Evaluator::new(&module);
+			capped(&mut eval);
+			let f = self.module.get(def).expect("it defines it");
+			let out = eval
+				.eval_function(module.heap().access_owned_frozen_value(&f), &[module.heap().alloc(card.clone())], &[])
+				.map_err(|e| e.to_string())?;
+			out.to_json_value().map_err(|e| format!("{def}: {e}"))
+		})
 	}
 
 	/// Runs `event`'s handler, if it defines one, on a `ctx` reading `attrs` and querying `cards`.
 	pub fn call(&self, event: Event, attrs: Map<String, Json>, cards: Option<Cards>) -> Result<Writes, String> {
-		assert!(self.role.events().contains(&event), "{event} is no event of a {}", name(self.role));
+		assert!(self.role.events().contains(&event), "{event} is no event of a {}", name(&self.role));
 		if !self.handles(event) {
 			return Ok(Writes::default());
 		}
@@ -153,10 +183,11 @@ impl Program {
 	}
 }
 
-fn name(role: Role) -> &'static str {
+fn name(role: &Role) -> &'static str {
 	match role {
 		Role::Workflow => "workflow",
 		Role::View => "view",
+		Role::Lens { .. } => "lens",
 	}
 }
 
@@ -336,6 +367,25 @@ mod tests {
 		let pull = Program::load("def on_pull(ctx):\n    ctx.edit('title', 'x')\n", Role::Workflow).unwrap();
 		let e = pull.call(Event::OnPull, Map::new(), None).expect_err("refused");
 		assert!(e.contains("only on_enter"), "{e}");
+	}
+
+	#[test]
+	fn a_lens_keeps_and_keys_each_card() {
+		let lens = || Role::Lens {
+			me: Some("ann".into()),
+			now: "2026-12-08T00:00:00Z".into(),
+		};
+		let e = Program::load("def on_changed(ctx):\n    pass\n", lens()).err().expect("refused");
+		assert!(e.contains("handles no events"), "{e}");
+		let src = "def keep(c):\n    return c['repo'] == 'lib' or me in c['assignees']\ndef urgency(c):\n    return (c['importance'] or 0, now[:4])\n";
+		let p = Program::load(src, lens()).unwrap();
+		assert!(p.defines("keep") && p.defines("urgency") && !p.defines("me"));
+		assert_eq!(p.apply("keep", &json!({"repo": "app", "assignees": ["ann"]})), Ok(json!(true)));
+		assert_eq!(p.apply("keep", &json!({"repo": "app", "assignees": []})), Ok(json!(false)));
+		assert_eq!(p.apply("urgency", &json!({"importance": 7})), Ok(json!([7, "2026"])));
+		assert!(p.apply("nope", &json!({})).is_err());
+		let forever = Program::load("def keep(c):\n    for i in range(1000000000):\n        pass\n", lens()).unwrap();
+		assert!(forever.apply("keep", &json!({})).expect_err("capped").contains("ticks"));
 	}
 
 	#[test]

@@ -145,7 +145,7 @@ fn format(area: &web_sys::HtmlTextAreaElement, f: Format) {
 }
 
 /// Over the selection, as if typed: the field's undo holds it and its `input` fires.
-fn type_in(area: &web_sys::HtmlTextAreaElement, text: &str) {
+pub(super) fn type_in(area: &web_sys::HtmlTextAreaElement, text: &str) {
 	area.focus().expect("a textarea takes focus");
 	let document = web_sys::window().expect("a browser window").document().expect("a window has a document");
 	let typed = document

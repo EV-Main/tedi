@@ -1,10 +1,11 @@
-//! What every tile of the open workspace runs, in one bar above them (Figma: FilterBar, ScopeLine): the scope's
-//! terms, the search and the order, the facets rewriting the search.
+//! What every tile of the open workspace runs, in one bar above them (Figma: FilterBar, ScopeLine, FiltersMenu,
+//! LensScript): the scope's terms, the search, the script and the order, the facets rewriting the search, and the
+//! filters applying all of it at once.
 
 use dioxus::prelude::*;
 use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger};
 use tedi_core::{
-	board::{Order, Person, Query, Scope, Slice, Sort, SortKey, Terms},
+	board::{Computed, Order, Person, Query, Scope, Slice, Sort, SortKey, Terms},
 	chain::Point,
 };
 use tilers::dioxus::{Band, PanelId};
@@ -16,17 +17,20 @@ use super::{
 	kit::{IconBtn, Kbd, Menu, MenuItem},
 	library::NameForm,
 	scope::{Offered, ScopeEditor, glyph_at},
+	script::ScriptEditor,
 	toast,
 };
-use crate::api::{Item, Lens, WorkspacePart};
+use crate::api::{Item, Kept, Lens, LibraryEdit, WorkspacePart};
 
 #[component]
 pub(super) fn FilterBar() -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut sorting = use_signal(|| false);
+	let mut scripting = use_signal(|| None::<bool>);
 	let Some(lens) = ctx.lens.read().clone() else {
 		return rsx! {};
 	};
+	let scripted = scripting().unwrap_or(lens.script.is_some()); // untouched: open while there is a script
 	let compact = ctx.band() == Some(Band::Sm);
 	let of = match &*ctx.viewing.read() {
 		Some(shared) => shared.link.to_string(),
@@ -36,7 +40,14 @@ pub(super) fn FilterBar() -> Element {
 		div { class: if compact { "flex shrink-0 flex-col gap-2 border-b border-border-subtle bg-card p-2" } else { "flex shrink-0 flex-col gap-1.5 border-b border-border-subtle bg-card px-3 py-2" },
 			ScopeLine { scope: lens.scope.clone() }
 			div { class: if compact { "flex items-center gap-2" } else { "flex flex-wrap items-start gap-2" },
+				Filters { lens: lens.clone() }
 				Search { key: "{of}", search: lens.search.clone(), scope: lens.scope.clone() }
+				IconBtn {
+					glyph: Glyph::Code,
+					active: scripted,
+					title: if scripted { "Hide the lens script" } else { "The lens script: keep cards, compute sort keys" },
+					onclick: move |_| scripting.set(Some(!scripted)),
+				}
 				if compact {
 					Popover { open: sorting(), on_open_change: move |v| sorting.set(v),
 						PopoverTrigger { class: "inline-flex size-7 shrink-0 items-center justify-center rounded-[var(--control-radius)] text-ink-soft hover:bg-hover", aria_label: "Order", Icon { glyph: Glyph::Sort } }
@@ -45,6 +56,9 @@ pub(super) fn FilterBar() -> Element {
 				} else {
 					SortLabels { order: lens.sort.clone() }
 				}
+			}
+			if scripted {
+				LensScript { lens: lens.clone(), onclose: move |()| scripting.set(Some(false)) }
 			}
 			FacetBar { lens, wrap: !compact, Refresh {} }
 		}
@@ -322,6 +336,7 @@ fn SortLabels(order: Order) -> Element {
 		.into_iter()
 		.chain(ctx.workflows().into_keys().map(SortKey::State))
 		.chain([SortKey::Number, SortKey::Assignee(vec![Person::Me])])
+		.chain(ctx.lens.read().iter().flat_map(|l| defs(l.script.as_deref().unwrap_or_default())).map(SortKey::Fn))
 		.filter(|by| !order.iter().any(|s| s.by == *by || matches!((&s.by, by), (SortKey::Assignee(_), SortKey::Assignee(_)))))
 		.collect();
 	let mut dragged = use_signal(|| None::<usize>);
@@ -350,16 +365,18 @@ fn SortLabels(order: Order) -> Element {
 				{
 					let (arrow, first) = first(&sort);
 					let by = sort.by.to_string();
+					let computed = matches!(sort.by, SortKey::Fn(_));
 					let face = match (dragged(), over()) {
-						(Some(from), _) if from == i => "border-chip-primary-border opacity-40",
-						(Some(from), Some(to)) if to == i && from > i => "border-ring border-l-[3px]",
-						(Some(_), Some(to)) if to == i => "border-ring border-r-[3px]",
-						_ => "border-chip-primary-border hover:bg-hover",
+						(Some(from), _) if from == i => "border-chip-primary-border text-primary-ink opacity-40",
+						(Some(from), Some(to)) if to == i && from > i => "border-ring border-l-[3px] text-primary-ink",
+						(Some(_), Some(to)) if to == i => "border-ring border-r-[3px] text-primary-ink",
+						_ if computed => "border-chart-1 bg-chart-1/10 text-chart-1 hover:bg-hover",
+						_ => "border-chip-primary-border text-primary-ink hover:bg-hover",
 					};
 					rsx! {
 						span {
 							key: "{by}",
-							class: "inline-flex h-[18px] cursor-grab items-center gap-1 rounded-[var(--chip-radius)] border pr-1 pl-1.5 text-mono-s whitespace-nowrap text-primary-ink {face}",
+							class: "inline-flex h-[18px] cursor-grab items-center gap-1 rounded-[var(--chip-radius)] border pr-1 pl-1.5 text-mono-s whitespace-nowrap {face}",
 							draggable: "true",
 							ondragstart: {
 								let by = by.clone();
@@ -394,7 +411,7 @@ fn SortLabels(order: Order) -> Element {
 									}
 									e.prevent_default();
 								},
-								"{by} {arrow}"
+								if let SortKey::Fn(key) = &sort.by { "ƒ {key} {arrow}" } else { "{by} {arrow}" }
 							}
 							if let SortKey::Assignee(listed) = &sort.by {
 								People { at: i, listed: listed.clone() }
@@ -448,6 +465,7 @@ fn first(sort: &Sort) -> (&'static str, &'static str) {
 		SortKey::Hours | SortKey::Number => (false, "lowest first", "highest first"),
 		SortKey::State(_) => (false, "in the workflow's order", "against the workflow's order"),
 		SortKey::Assignee(_) => (false, "those listed first, then by name", "by name backwards, then those listed last first"),
+		SortKey::Fn(_) => (false, "lowest first, as the script computes it", "highest first, as the script computes it"),
 	};
 	(if falls == sort.reversed { "↑" } else { "↓" }, if sort.reversed { reversed } else { own })
 }
@@ -509,5 +527,244 @@ fn Refresh() -> Element {
 				});
 			},
 		}
+	}
+}
+
+/// The defs of `script` a sort can name as `fn:<def>`: all but `keep`.
+fn defs(script: &str) -> Vec<String> {
+	script
+		.lines()
+		.filter_map(|l| l.strip_prefix("def ")?.split('(').next())
+		.map(str::trim)
+		.filter(|d| *d != "keep")
+		.map(str::to_string)
+		.collect()
+}
+
+/// The lens as it stands made `lens`, the screen saying so with an undo.
+pub(super) fn apply(ctx: Ctx, name: &str, lens: Lens) {
+	let Some(was) = ctx.lens_now() else {
+		return ctx.none_open();
+	};
+	ctx.edit_lens(WorkspacePart::Lens(lens));
+	let undo = ctx
+		.lens_edit(WorkspacePart::Lens(was))
+		.map(|back| dioxus::core::Runtime::current().in_scope(ScopeId::ROOT, || Callback::new(move |()| ctx.settle(back.clone())))); // what it is picked from leaves the screen before its note does
+	ctx.say("filter", toast::Tone::Info, format!("Applied {name}"), undo.map(|undo| ("Undo", undo)));
+}
+
+/// What a filter narrows by, in a word: `ƒ` when it carries a script.
+fn gist(lens: &Lens) -> String {
+	match (&lens.script, lens.search.to_string()) {
+		(Some(_), search) if search.is_empty() => "ƒ".to_string(),
+		(Some(_), search) => format!("ƒ {search}"),
+		(None, search) => search,
+	}
+}
+
+/// Every filter the viewer may apply (Figma: FiltersMenu): starred, then the team's, then their own; and the lens as it
+/// stands saved as one.
+#[component]
+fn Filters(lens: Lens) -> Element {
+	let ctx = use_context::<Ctx>();
+	let mut open = use_signal(|| false);
+	let mut naming = use_signal(|| false);
+	let mut needle = use_signal(String::new);
+	let (setup, library) = (ctx.setup.read(), ctx.library.read());
+	let (Some(setup), Some(library)) = (setup.as_ref(), library.as_ref()) else {
+		return rsx! {};
+	};
+	let found = |name: &str| name.to_lowercase().contains(&needle.read().to_lowercase());
+	let starred = |name: &str| library.favorites.contains(&Item::Filter(name.to_string()));
+	let team: Vec<(String, Lens)> = setup.filters.iter().filter(|(n, _)| found(n)).map(|(n, l)| (n.clone(), l.clone())).collect();
+	let mine: Vec<(String, Lens)> = library.filters.iter().filter(|(n, _)| found(n)).map(|(n, l)| (n.clone(), l.clone())).collect();
+	let sections: Vec<(&str, Vec<(String, Lens)>)> = vec![
+		("starred", team.iter().chain(&mine).filter(|(n, _)| starred(n)).cloned().collect()),
+		("team", team.iter().filter(|(n, _)| !starred(n)).cloned().collect()),
+		("mine", mine.iter().filter(|(n, _)| !starred(n)).cloned().collect()),
+	];
+	rsx! {
+		Popover { open: open(), on_open_change: move |v| { open.set(v); naming.set(false); },
+			PopoverTrigger { class: "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--control-radius)] border border-border px-2 text-body text-ink hover:bg-hover", aria_label: "Filters",
+				Icon { glyph: Glyph::Filter, class: "size-3.5 text-chart-1" }
+				span { class: "max-sm:hidden", "Filters" }
+				Icon { glyph: Glyph::ChevronDown, class: "size-3.5 text-ink-soft" }
+			}
+			PopoverContent { align: "start", class: "flex w-[300px] flex-col gap-0.5 rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
+				div { class: "flex h-7 items-center gap-1.5 rounded-[var(--control-radius)] border border-border-subtle px-2",
+					Icon { glyph: Glyph::Search, class: "size-3.5 text-ink-faint" }
+					input {
+						class: "min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-ink-faint",
+						placeholder: "filter…",
+						value: needle(),
+						oninput: move |e| needle.set(e.value()),
+					}
+				}
+				div { class: "flex max-h-80 flex-col gap-0.5 overflow-y-auto",
+					if sections.iter().all(|(_, s)| s.is_empty()) {
+						span { class: "px-2 py-1.5 text-body-s text-ink-soft", "No filter yet: save the lens as it stands as one." }
+					}
+					for (title , filters) in sections.into_iter().filter(|(_, f)| !f.is_empty()) {
+						span { key: "{title}", class: "px-2 pt-1.5 pb-0.5 text-overline text-ink-soft", "{title}" }
+						for (name , kept) in filters {
+							MenuItem {
+								key: "{title}-{name}",
+								selected: false,
+								glyph: if starred(&name) { Glyph::Star } else { Glyph::Filter },
+								label: name.clone(),
+								meta: gist(&kept),
+								onclick: move |_| {
+									open.set(false);
+									apply(ctx, &name, kept.clone());
+								},
+							}
+						}
+					}
+				}
+				div { class: "my-0.5 h-px bg-border-subtle" }
+				if naming() {
+					NameForm {
+						placeholder: "name this filter",
+						on_name: {
+							let lens = lens.clone();
+							move |name: String| {
+								naming.set(false);
+								open.set(false);
+								let lens = lens.clone();
+								spawn(async move {
+									if ctx.keep(LibraryEdit::Keep(Kept::Filter { name: name.clone(), lens })).await {
+										ctx.say("filter", toast::Tone::Success, format!("Saved the lens as {name}"), None);
+									}
+								});
+							}
+						},
+						on_cancel: move |()| naming.set(false),
+					}
+				} else {
+					MenuItem { selected: false, glyph: Glyph::Save, label: "Save this lens as a filter…", onclick: move |_| naming.set(true) }
+				}
+				button { r#type: "button", class: "flex h-7 items-center gap-2 rounded-[var(--control-radius)] px-2 hover:bg-hover",
+					onclick: move |_| { open.set(false); ctx.open(PanelId("library:filters".into())); },
+					Icon { glyph: Glyph::Pencil, class: "size-4 text-ink-soft" }
+					span { class: "flex-1 text-left text-body text-ink", "Edit filters…" }
+				}
+			}
+		}
+	}
+}
+
+const FIELDS: [&str; 12] = [
+	"title", "link", "labels", "assignees", "state", "states", "importance", "hours", "kind", "created", "updated", "body",
+];
+const KEEP: &str = "def keep(c):\n    return \"t:bug\" in c[\"labels\"]\n";
+const KEY: &str = "def urgency(c):\n    return (c[\"importance\"] or 0) / (c[\"hours\"] or 1)\n";
+
+/// The lens's script under the search (Figma: LensScript): how many cards it keeps, the first it shows with what its
+/// first `fn:` key gives them, or where it fails.
+#[component]
+fn LensScript(lens: Lens, onclose: EventHandler<()>) -> Element {
+	let ctx = use_context::<Ctx>();
+	let src = lens.script.clone().unwrap_or_default();
+	let edit = move |src: String| ctx.edit_lens(WorkspacePart::Script(Some(src).filter(|s| !s.trim().is_empty())));
+	let lensed = ctx.lensed.read().clone();
+	let board = ctx.board.read();
+	let me = ctx.me();
+	let all = ctx
+		.left_in(&lens.scope)
+		.and_then(|w| lens.search.run(&w, &board.cards, me.as_deref()).ok())
+		.map_or(0, |h| h.len()); // what the search can't run, it shows nothing of
+	let key = lens.sort.keys().iter().find(|s| matches!(s.by, SortKey::Fn(_))).cloned();
+	let shown: Option<Vec<usize>> = ctx.within().ok().and_then(|w| {
+		let mut hits = lens.search.run(&w, &board.cards, me.as_deref()).ok()?;
+		lens.sort.apply(&board.cards, &mut hits, &ctx.workflows(), me.as_deref(), &ctx.keys()).ok()?;
+		Some(hits)
+	});
+	let count = match (&lensed, &shown) {
+		(Err(_), _) => "fails · no cards shown".to_string(),
+		(Ok(l), Some(hits)) if l.dropped.is_empty() && hits.len() == all => format!("keeps all {all}"),
+		(Ok(_), Some(hits)) => format!("keeps {} of {all}", hits.len()),
+		(Ok(_), None) => String::new(), // the scope says why, over the tiles
+	};
+	let value = |i: usize| -> String {
+		let Some(Sort { by: SortKey::Fn(name), .. }) = &key else { return String::new() };
+		ctx.keys().get(name).and_then(|column| column[i].as_ref().map(said)).unwrap_or_else(|| "—".to_string())
+	};
+	rsx! {
+		section { class: "flex flex-col overflow-hidden rounded-[var(--radius)] border border-border bg-background", aria_label: "Lens script",
+			div { class: "flex h-7 items-center gap-2 border-b border-border-subtle pr-1 pl-2",
+				Icon { glyph: Glyph::Code, class: "size-3.5 text-chart-1" }
+				span { class: "text-body-s font-medium text-ink", "Lens script" }
+				div { class: "flex-1" }
+				span { class: if lensed.is_err() { "text-mono-s text-accent-error" } else { "text-mono-s text-ink-soft" }, "data-count": "", "{count}" }
+				IconBtn { glyph: Glyph::X, title: "Hide the lens script", onclick: move |_| onclose.call(()) }
+			}
+			if src.is_empty() {
+				div { class: "flex flex-wrap items-center gap-2 px-2.5 py-2",
+					span { class: "flex-1 text-body-s text-ink-soft", "No script: every card the scope and the search leave is kept, in the order of the sort." }
+					for (snippet , label , hint , keyed) in [(KEEP, "def keep(c)", "narrows", false), (KEY, "def urgency(c)", "sorts as fn:urgency", true)] {
+						button {
+							key: "{label}",
+							r#type: "button",
+							class: "inline-flex h-6 items-center gap-1.5 rounded-[var(--control-radius)] border border-border px-2 hover:bg-hover",
+							onclick: move |_| {
+								edit(snippet.to_string());
+								if keyed {
+									reorder(ctx, |keys| keys.insert(0, Sort { by: SortKey::Fn("urgency".into()), reversed: true }));
+								}
+							},
+							Icon { glyph: Glyph::Plus, class: "size-3 text-ink-soft" }
+							span { class: "text-mono-s text-chart-1", "{label}" }
+							span { class: "text-body-s text-ink-soft", "{hint}" }
+						}
+					}
+				}
+			}
+			div { class: "flex max-md:flex-col",
+					div { class: "min-w-0 flex-1",
+						ScriptEditor {
+							src: src.clone(),
+							label: "Lens script",
+							placeholder: "def keep(c):\n    return \"t:bug\" in c[\"labels\"]",
+							error: lensed.as_ref().err().cloned(),
+							fields: FIELDS.iter().map(|f| format!("c[\"{f}\"]")).collect::<Vec<_>>(),
+							oninput: edit,
+						}
+					}
+					div { class: "flex w-80 shrink-0 flex-col border-border-subtle px-1 py-1.5 max-md:w-full max-md:border-t md:border-l", aria_label: "Shown first",
+						div { class: "flex items-center gap-1.5 px-1.5 pb-1",
+							span { class: "text-overline text-ink-soft", if shown.is_some() { "top of {shown.as_ref().map_or(0, Vec::len)}" } else { "no cards" } }
+							div { class: "flex-1" }
+							if let Some(key) = &key {
+								span { class: "text-mono-s text-chart-1", "{key}" }
+							}
+						}
+						match &shown {
+							Some(hits) => rsx! {
+								for i in hits.iter().copied().take(5) {
+									div { key: "{i}", class: "flex h-6 items-center gap-2 rounded-[var(--control-radius)] px-1.5 hover:bg-hover",
+										span { class: "min-w-0 flex-1 truncate text-body-s text-ink", "{board.cards[i].title}" }
+										span { class: "text-mono-s text-ink-faint", "#{board.cards[i].link.number()}" }
+										span { class: "text-mono-s text-chart-1", "{value(i)}" }
+									}
+								}
+							},
+							None => rsx! {
+								span { class: "px-1.5 pt-1 text-body-s text-ink-soft", "The board shows none while the script fails: the unscripted lens would show what this one leaves out." }
+							},
+						}
+					}
+				}
+		}
+	}
+}
+
+/// A computed key as a cell shows it.
+fn said(value: &Computed) -> String {
+	match value {
+		Computed::Bool(b) => b.to_string(),
+		Computed::Number(n) if n.fract() == 0.0 => format!("{n:.0}"),
+		Computed::Number(n) => format!("{:.2}", n).trim_end_matches('0').to_string(),
+		Computed::Text(s) => s.clone(),
+		Computed::Tuple(items) => format!("({})", items.iter().map(said).collect::<Vec<_>>().join(", ")),
 	}
 }

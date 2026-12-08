@@ -16,6 +16,7 @@ mod logic;
 mod palette;
 mod route;
 mod scope;
+mod script;
 mod shell;
 mod sync;
 mod toast;
@@ -37,7 +38,7 @@ use futures::StreamExt as _;
 use icons::{Glyph, Icon};
 use tedi_core::{
 	IssueLink, MilestoneLink,
-	board::{Board, Card, Holds, Part, Query, Scope, Shown, Slice, Source, Target, Within},
+	board::{Board, Card, Holds, Keys, Part, Query, Scope, Shown, Slice, SortKey, Source, Target, Within},
 	chain::Point,
 	conflict::{CommentEdit, Conflict, Edited},
 	workflow::Workflow,
@@ -100,6 +101,8 @@ struct Ctx {
 	joined: Signal<BTreeMap<String, Joined>>,
 	/// What every tile runs: the open workspace's. None: none is open.
 	lens: Memo<Option<Lens>>,
+	/// What its script makes of the board; the error: why it shows nothing.
+	lensed: Memo<Result<logic::Lensed, String>>,
 	/// The server's, as last read.
 	stored: Signal<Board>,
 	/// Edits it may not hold yet, oldest first.
@@ -257,12 +260,22 @@ impl Ctx {
 		Some(view)
 	}
 
-	/// What the open workspace's scope leaves in; the error: nothing of it is on the board, as far as that is here.
+	/// What the open workspace's scope and script leave in; the error: nothing of it is on the board, as far as that is
+	/// here, or the script fails.
 	fn within(&self) -> Result<Within, String> {
 		match &*self.lens.read() {
 			None => Ok(Within::default()),
-			Some(Lens { scope, .. }) => self.left_in(scope).ok_or_else(|| format!("nothing of {scope} is on the board: pick another scope")),
+			Some(Lens { scope, .. }) => {
+				let within = self.left_in(scope).ok_or_else(|| format!("nothing of {scope} is on the board: pick another scope"))?;
+				let dropped = self.lensed.read().as_ref().map_err(|why| format!("the lens script fails: {why}"))?.dropped.clone();
+				Ok(within.without(dropped))
+			}
 		}
+	}
+
+	/// What the open workspace's `fn:` keys give each card; none while its script fails, when no card shows.
+	fn keys(&self) -> Keys {
+		self.lensed.read().as_ref().map(|l| l.keys.clone()).unwrap_or_default()
 	}
 
 	fn left_in(&self, scope: &Slice) -> Option<Within> {
@@ -1147,6 +1160,17 @@ fn Shell() -> Element {
 			let (setup, library, unsaved) = (Signal::new(None), Signal::new(None), Signal::new(Vec::new()));
 			let (workspace, viewing, joined) = (Signal::new(None), Signal::new(None), Signal::new(BTreeMap::new()));
 			let board = Memo::new(move || sync::shown(&stored.read(), &pending.read()));
+			let lens = Memo::new(move || lens(&setup.read(), &library.read(), &joined.read(), &unsaved.read(), &workspace.read(), &viewing.read()));
+			let scripted = Memo::new(move || {
+				let lens = lens.read();
+				let script = lens.as_ref().and_then(|l| l.script.clone());
+				let keys: Vec<String> = lens
+					.iter()
+					.flat_map(|l| l.sort.keys())
+					.filter_map(|s| if let SortKey::Fn(key) = &s.by { Some(key.clone()) } else { None })
+					.collect();
+				(script, keys)
+			});
 			Ctx {
 				setup,
 				library,
@@ -1155,7 +1179,11 @@ fn Shell() -> Element {
 				wire: Signal::new(Rc::default()),
 				workspace,
 				joined,
-				lens: Memo::new(move || lens(&setup.read(), &library.read(), &joined.read(), &unsaved.read(), &workspace.read(), &viewing.read())),
+				lens,
+				lensed: Memo::new(move || {
+					let (script, keys) = &*scripted.read();
+					logic::lensed(&board.read(), script.as_deref(), keys, setup.read().as_ref().and_then(|s| s.me.clone()))
+				}),
 				stored,
 				pending,
 				made: Signal::new(HashMap::new()),

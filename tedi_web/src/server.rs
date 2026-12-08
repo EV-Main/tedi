@@ -42,8 +42,8 @@ use tedi_task_operations::{
 use tokio::sync::{Mutex, Notify, OnceCell, broadcast, mpsc};
 
 use crate::api::{
-	Access, Boxes, Boxing, Catalog, Change, Construction, Entry as Cataloged, Fork, Forked, Item, Joined, Kept, Library, LibraryEdit, Onto, Origin, Owner, Role, Setup, ShareLink, Shared,
-	Shelf, Tick, Upstream, Usage, Version, View, Workspace, diff,
+	Access, Boxes, Boxing, Catalog, Change, Construction, Entry as Cataloged, Fork, Forked, Item, Joined, Kept, Lens, Library, LibraryEdit, Onto, Origin, Owner, Role, Setup, ShareLink,
+	Shared, Shelf, Tick, Upstream, Usage, Version, View, Workspace, diff,
 };
 
 /// Each team object's versions, oldest first, with what each holds: a version per commit that changed it.
@@ -59,6 +59,7 @@ pub struct Settings {
 	pub views: Vec<View>,
 	pub orgs: Orgs,
 	pub scopes: BTreeMap<String, Scope>,
+	pub filters: BTreeMap<String, Lens>,
 	pub workspaces: BTreeMap<String, Workspace>,
 	pub source: Option<Source>,
 	/// Pull everything pulled this often, catching whatever no webhook announced.
@@ -189,6 +190,7 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 		views: s.views.clone(),
 		orgs: s.orgs.clone(),
 		scopes: s.scopes.clone(),
+		filters: s.filters.clone(),
 		workspaces: s.workspaces.clone(),
 		ids: addressed(team_items(s).into_keys()).map(|item| (id("team", &item), item)).collect(),
 	})
@@ -576,6 +578,7 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 	let kind = match item.shelf() {
 		Shelf::Views => "view",
 		Shelf::Scopes => "scope",
+		Shelf::Filters => "filter",
 		Shelf::Workspaces => "workspace",
 	};
 	let mut body = message.trim().to_string();
@@ -1102,6 +1105,11 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 			}
 			save(library, Item::Scope(name), Construction::Scope(scope));
 		}
+		LibraryEdit::Keep(Kept::Filter { name, lens }) => {
+			let item = Item::Filter(named(name)?);
+			refuse_team(&team, &item)?;
+			save(library, item, Construction::Filter(lens));
+		}
 		LibraryEdit::Rename { shelf, from, to } => {
 			let to = named(to)?;
 			let (old, new) = (Item::new(shelf, from.clone()), Item::new(shelf, to.clone()));
@@ -1146,6 +1154,7 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 					}
 				}
 				Shelf::Scopes => unreachable!("renamed above"),
+				Shelf::Filters => {}
 			}
 			if library.favorites.remove(&old) {
 				library.favorites.insert(new.clone());
@@ -1183,7 +1192,7 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 					library.access.remove(&name);
 					library.recent.retain(|n| *n != name);
 				}
-				Shelf::Scopes => {}
+				Shelf::Scopes | Shelf::Filters => {}
 			}
 			library.favorites.remove(&item);
 			library.forks.retain(|f| f.item != item);
@@ -1383,6 +1392,7 @@ fn kept(library: &Library, item: &Item) -> Option<Construction> {
 	match item {
 		Item::View(n) => library.views.get(n).cloned().map(Construction::View),
 		Item::Scope(n) => library.scopes.get(n).cloned().map(Construction::Scope),
+		Item::Filter(n) => library.filters.get(n).cloned().map(Construction::Filter),
 		Item::Workspace(n) => library.workspaces.get(n).cloned().map(Construction::Workspace),
 	}
 }
@@ -1412,6 +1422,7 @@ fn put(library: &mut Library, item: &Item, construction: Construction) {
 	match (item, construction) {
 		(Item::View(_), Construction::View(v)) => _ = library.views.insert(name, v),
 		(Item::Scope(_), Construction::Scope(s)) => _ = library.scopes.insert(name, s),
+		(Item::Filter(_), Construction::Filter(l)) => _ = library.filters.insert(name, l),
 		(Item::Workspace(_), Construction::Workspace(w)) => _ = library.workspaces.insert(name, w),
 		(item, construction) => panic!("{item:?} holds no {construction:?}"),
 	}
@@ -1424,6 +1435,7 @@ fn drop_kept(library: &mut Library, item: &Item) -> bool {
 	match item {
 		Item::View(_) => library.views.remove(name).is_some(),
 		Item::Scope(_) => library.scopes.remove(name).is_some(),
+		Item::Filter(_) => library.filters.remove(name).is_some(),
 		Item::Workspace(_) => library.workspaces.remove(name).is_some(),
 	}
 }
@@ -1433,12 +1445,13 @@ fn kept_items(library: &Library) -> Vec<Item> {
 	[
 		names(Shelf::Views, library.views.keys().collect()),
 		names(Shelf::Scopes, library.scopes.keys().collect()),
+		names(Shelf::Filters, library.filters.keys().collect()),
 		names(Shelf::Workspaces, library.workspaces.keys().collect()),
 	]
 	.concat()
 }
 
-/// The team's objects as `board.toml` lays them out: `[board.workflows]`, `[[board.views]]`, `[board.scopes…]`, `[board.workspaces.…]`.
+/// The team's objects as `board.toml` lays them out: `[board.workflows]`, `[[board.views]]`, `[board.scopes…]`, `[board.filters.…]`, `[board.workspaces.…]`.
 #[derive(serde::Deserialize)]
 struct Team {
 	#[serde(default)] // a commit may hold none
@@ -1447,6 +1460,8 @@ struct Team {
 	views: Vec<View>,
 	#[serde(default)] // a commit may hold none
 	scopes: BTreeMap<String, Scope>,
+	#[serde(default)] // a commit may hold none
+	filters: BTreeMap<String, Lens>,
 	#[serde(default)] // a commit may hold none
 	workspaces: BTreeMap<String, Workspace>,
 }
@@ -1495,12 +1510,12 @@ fn published<'a>(workflows: impl Iterator<Item = &'a String>, mut written: Vec<V
 }
 
 fn items(team: &Team) -> BTreeMap<Item, Construction> {
-	crate::api::constructions(&team.views, &team.scopes, &team.workspaces)
+	crate::api::constructions(&team.views, &team.scopes, &team.filters, &team.workspaces)
 }
 
 /// As this board runs them.
 fn team_items(s: &Settings) -> BTreeMap<Item, Construction> {
-	crate::api::constructions(&s.views, &s.scopes, &s.workspaces)
+	crate::api::constructions(&s.views, &s.scopes, &s.filters, &s.workspaces)
 }
 
 /// None: the board names no `source`.
@@ -1844,6 +1859,11 @@ fn proposed(head: &str, target: &str, update: bool, construction: &Construction)
 			}
 			held(at.contains_key(last))?;
 			put_table(at, last, table(scope)?);
+		}
+		Construction::Filter(lens) => {
+			let at = named(board, "filters")?;
+			held(at.contains_key(target))?;
+			put_table(at, target, table(lens)?);
 		}
 		Construction::Workspace(workspace) => {
 			let at = named(board, "workspaces")?;

@@ -1,6 +1,6 @@
-Starlark that a workflow's buckets and a board's views run on their inputs. A script is a module of top-level
-`def`s: `def on_<event>(ctx)` handles an event, any other `def` is a helper. An `on_*` that is no event of
-where the script runs fails at load.
+Starlark that a workflow's buckets, a board's views and a workspace's lens run on their inputs. A script is a
+module of top-level `def`s: `def on_<event>(ctx)` handles an event, any other `def` is a helper. An `on_*` that
+is no event of where the script runs fails at load.
 
 | where | event | when |
 |---|---|---|
@@ -33,6 +33,19 @@ def on_seen(ctx):
 def on_changed(ctx):
     seen = ctx.memo or []
     ctx.badge(len([c for c in ctx.cards("assignee:@me") if c["link"] not in seen]))
+```
+
+A lens's, in the viewer's browser, handles no events: each of its defs takes a card (a dict, as a view's
+`ctx.cards` gives it), with `me` and `now` as globals.
+- `def keep(c)`: `True` keeps the card; anything but a bool fails the lens
+- any other `def`: a sort key, named in the order as `fn:<def>`; a number, string, bool or tuple of them, `None` unset
+
+```python
+def keep(c):
+    return "github.com/EV-Main/" in c["link"] or "t:bug" in c["labels"]
+
+def urgency(c):
+    return (c["importance"] or 0) / (c["hours"] or 1)
 ```
 
 ## Running

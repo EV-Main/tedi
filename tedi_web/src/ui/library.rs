@@ -10,6 +10,7 @@ use tilers::dioxus::{PanelId, model::serial};
 use super::{
 	Ctx, Modal,
 	card::{Chip, Tone, ago},
+	filter,
 	icons::{Glyph, Icon},
 	kit::{Btn, IconBtn, MenuItem as Row, Picker, Style},
 	toast::Tone as Said,
@@ -80,6 +81,7 @@ fn focus(at: &str) -> Result<(Option<Shelf>, Option<String>), String> {
 		"" => None,
 		"views" | "view" => Some(Shelf::Views),
 		"scopes" | "scope" => Some(Shelf::Scopes),
+		"filters" | "filter" => Some(Shelf::Filters),
 		"workspaces" | "workspace" => Some(Shelf::Workspaces),
 		other => return Err(format!("{other} is no kind the library holds")),
 	};
@@ -90,6 +92,7 @@ fn kind_name(shelf: Shelf) -> &'static str {
 	match shelf {
 		Shelf::Views => "View",
 		Shelf::Scopes => "Scope",
+		Shelf::Filters => "Filter",
 		Shelf::Workspaces => "Workspace",
 	}
 }
@@ -98,6 +101,7 @@ fn kind_glyph(shelf: Shelf) -> Glyph {
 	match shelf {
 		Shelf::Views => Glyph::View,
 		Shelf::Scopes => Glyph::Scope,
+		Shelf::Filters => Glyph::Filter,
 		Shelf::Workspaces => Glyph::Workspace,
 	}
 }
@@ -108,6 +112,7 @@ fn KindTag(shelf: Shelf) -> Element {
 	let tone = match shelf {
 		Shelf::Views => Tone::Info,
 		Shelf::Scopes => Tone::Positive,
+		Shelf::Filters => Tone::Pink,
 		Shelf::Workspaces => Tone::Purple,
 	};
 	rsx! {
@@ -194,6 +199,18 @@ fn Thumb(construction: Construction, #[props(default)] large: bool) -> Element {
 				}
 			}
 		}
+		Construction::Filter(lens) => {
+			let lines = [lens.scope.to_string(), lens.search.to_string(), lens.sort.to_string()]
+				.into_iter()
+				.chain(lens.script.iter().flat_map(|s| s.lines().map(str::to_string)));
+			rsx! {
+				div { class: "flex flex-col gap-0.5 overflow-hidden",
+					for (i , line) in lines.filter(|l| !l.trim().is_empty()).take(6).enumerate() {
+						div { key: "{i}", class: "truncate text-mono-s text-ink-soft", "{line}" }
+					}
+				}
+			}
+		}
 		Construction::Workspace(Workspace { tiles, .. }) => {
 			let layout = tiles.get(&tilers::dioxus::Band::Xl).or_else(|| tiles.values().next());
 			let cells = layout.and_then(|l| serial::load(l).ok()).map(|g| g.cells).unwrap_or_default(); // an unreadable layout draws empty: Open says why
@@ -226,9 +243,11 @@ fn objects(ctx: &Ctx) -> Vec<(Owner, Item, Construction)> {
 	let (Some(setup), Some(library)) = (setup.as_ref(), library.as_ref()) else {
 		return Vec::new();
 	};
-	let team = constructions(&setup.views, &setup.scopes, &setup.workspaces).into_iter().map(|(i, c)| (Owner::Team, i, c));
+	let team = constructions(&setup.views, &setup.scopes, &setup.filters, &setup.workspaces)
+		.into_iter()
+		.map(|(i, c)| (Owner::Team, i, c));
 	let views: Vec<View> = library.views.values().cloned().collect();
-	let mine = constructions(&views, &library.scopes, &library.workspaces)
+	let mine = constructions(&views, &library.scopes, &library.filters, &library.workspaces)
 		.into_iter()
 		.map(|(i, c)| (Owner::Viewer(String::new()), i, c));
 	team.chain(mine).collect()
@@ -336,7 +355,7 @@ pub(super) fn LibraryPanel(at: String) -> Element {
 							oninput: move |e| search.set(e.value()),
 						}
 					}
-					for k in [Shelf::Views, Shelf::Scopes, Shelf::Workspaces] {
+					for k in [Shelf::Views, Shelf::Scopes, Shelf::Filters, Shelf::Workspaces] {
 						button {
 							key: "{k:?}",
 							r#type: "button",
@@ -460,6 +479,13 @@ fn open(ctx: Ctx, item: &Item) {
 		Item::View(name) => ctx.open(PanelId(format!("view:{name}"))),
 		Item::Workspace(name) => ctx.go(ctx.at_workspace(name)),
 		Item::Scope(path) => ctx.start_from(Some(path.clone())),
+		Item::Filter(name) => {
+			let lens = objects(&ctx).into_iter().find_map(|(_, i, c)| match c {
+				Construction::Filter(lens) if i == *item => Some(lens),
+				_ => None,
+			});
+			filter::apply(ctx, name, lens.expect("opened from what the library lists"));
+		}
 	}
 }
 
@@ -485,6 +511,15 @@ fn share(ctx: Ctx, item: Item, construction: &Construction) {
 			Err(e) => ctx.say("share", Said::Error, e.to_string(), None),
 		}
 	});
+}
+
+fn lensed(lens: &api::Lens) -> Vec<(&'static str, String)> {
+	vec![
+		("scope", lens.scope.to_string()),
+		("search", lens.search.to_string()),
+		("sort", lens.sort.to_string()),
+		("script", lens.script.clone().unwrap_or_default()),
+	]
 }
 
 fn bands(of: &Arrangement) -> String {
@@ -543,12 +578,8 @@ fn Detail(owner: Owner, item: Item, construction: Construction, entry: Option<En
 			("terms", s.terms.to_string()),
 			("nested", s.children.keys().cloned().collect::<Vec<_>>().join(" ")),
 		],
-		Construction::Workspace(Workspace { tiles, lens }) => vec![
-			("arranged for", bands(tiles)),
-			("scope", lens.scope.to_string()),
-			("search", lens.search.to_string()),
-			("sort", lens.sort.to_string()),
-		],
+		Construction::Filter(lens) => lensed(lens),
+		Construction::Workspace(Workspace { tiles, lens }) => [vec![("arranged for", bands(tiles))], lensed(lens)].concat(),
 	};
 	let usage = entry.as_ref().map(|e| e.usage.clone()).unwrap_or_default(); // the counts are still loading
 	let behind_only = entry.as_ref().and_then(|e| e.behind).is_some_and(|b| b > 0) && upstream.as_ref().is_some_and(|u| u.ahead == 0);

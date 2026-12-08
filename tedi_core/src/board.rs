@@ -517,7 +517,7 @@ pub struct Sort {
 }
 impl Sort {
 	/// A stable sort of `hits` by this key alone; `place` is each card's place in the query's order.
-	fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, place: &[usize], me: Option<&str>) -> Result<(), WorkflowError> {
+	fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, place: &[usize], me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
 		use std::cmp::Reverse;
 		fn by<K: Ord>(hits: &mut [usize], reversed: bool, key: impl Fn(usize) -> Option<K>) {
 			let mut keyed: Vec<(Option<K>, usize)> = hits.iter().map(|&i| (key(i), i)).collect();
@@ -543,6 +543,10 @@ impl Sort {
 			SortKey::Hours => by(hits, r, |i| cards[i].hours),
 			SortKey::Updated => by(hits, r, |i| cards[i].updated.map(Reverse)),
 			SortKey::Created => by(hits, r, |i| cards[i].created.map(Reverse)),
+			SortKey::Fn(name) => {
+				let column = keys.get(name).expect("the lens's script computes each `fn:` key of its order");
+				by(hits, r, |i| column[i].as_ref())
+			}
 			SortKey::Assignee(first) => {
 				let at = |a: &String| first.iter().position(|p| p.is(a, me)).ok_or_else(|| (a.to_lowercase(), a.clone())); // Ok: listed, before the rest by name
 				by(hits, r, |i| {
@@ -565,14 +569,14 @@ impl Order {
 	}
 
 	/// Reorders `hits` (as `Query::run` ordered them); ties keep that order.
-	/// `me`: who `@me` is.
-	pub fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, me: Option<&str>) -> Result<(), WorkflowError> {
+	/// `me`: who `@me` is; `keys`: what each `fn:` key gives each card.
+	pub fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
 		let mut place = vec![usize::MAX; cards.len()];
 		for (at, &i) in hits.iter().enumerate() {
 			place[i] = at;
 		}
 		for sort in self.0.iter().rev() {
-			sort.apply(cards, hits, workflows, &place, me)?;
+			sort.apply(cards, hits, workflows, &place, me, keys)?;
 		}
 		Ok(())
 	}
@@ -623,6 +627,51 @@ pub enum SortKey {
 	Created,
 	/// `assignee` (`@me` listed), `assignee:@me>ann`: those listed first, in that order, then the rest by name.
 	Assignee(Vec<Person>),
+	/// `fn:<def>`: what the lens's script's `def` of that name gives each card.
+	Fn(String),
+}
+
+/// Each `fn:` key's value of each card, by card index; `None`: unset.
+pub type Keys = HashMap<String, Vec<Option<Computed>>>;
+
+/// A value a lens's script computed for a card. Two of different kinds don't compare: the client refuses a key mixing them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Computed {
+	Bool(bool),
+	Number(f64),
+	Text(String),
+	Tuple(Vec<Computed>),
+}
+impl Eq for Computed {}
+impl PartialOrd for Computed {
+	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+		Some(self.cmp(other))
+	}
+}
+impl Ord for Computed {
+	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+		match (self, other) {
+			(Computed::Bool(a), Computed::Bool(b)) => a.cmp(b),
+			(Computed::Number(a), Computed::Number(b)) => a.total_cmp(b),
+			(Computed::Text(a), Computed::Text(b)) => a.cmp(b),
+			(Computed::Tuple(a), Computed::Tuple(b)) => a.cmp(b),
+			(a, b) => panic!("{a:?} and {b:?} are of different kinds: the client refuses a key mixing them"),
+		}
+	}
+}
+impl TryFrom<&serde_json::Value> for Computed {
+	type Error = String;
+
+	fn try_from(value: &serde_json::Value) -> Result<Self, String> {
+		use serde_json::Value as Json;
+		match value {
+			Json::Bool(b) => Ok(Computed::Bool(*b)),
+			Json::Number(n) => Ok(Computed::Number(n.as_f64().expect("serde_json numbers are f64 without arbitrary_precision"))),
+			Json::String(s) => Ok(Computed::Text(s.clone())),
+			Json::Array(items) => items.iter().map(Computed::try_from).collect::<Result<_, _>>().map(Computed::Tuple),
+			other => Err(format!("a key is a number, a string, a bool or a tuple of them, not {other}")),
+		}
+	}
 }
 
 /// `@me`, whoever runs it, or a login.
@@ -771,7 +820,11 @@ impl Slice {
 				(left, above(point))
 			}
 		};
-		let mut within = Within { left, pressed: HashMap::new() };
+		let mut within = Within {
+			left,
+			pressed: HashMap::new(),
+			dropped: HashSet::new(),
+		};
 		let there = match self {
 			Slice::Terms(_) => true,
 			Slice::Point(Point::Milestone(link)) => within.offers(link),
@@ -852,9 +905,18 @@ pub struct Within {
 	left: Left,
 	/// Each issue in the tree of a Bottlenecks of an org the slice is within, and that Bottlenecks.
 	pressed: HashMap<IssueLink, MilestoneLink>,
+	/// What the lens's `keep` left out.
+	dropped: HashSet<IssueLink>,
 }
 impl Within {
+	pub fn without(self, dropped: HashSet<IssueLink>) -> Self {
+		Self { dropped, ..self }
+	}
+
 	fn holds(&self, card: &Card, me: Option<&str>, open: &HashSet<&IssueLink>) -> bool {
+		if self.dropped.contains(&card.link) {
+			return false;
+		}
 		match &self.left {
 			Left::Terms(terms) => terms.clauses.iter().all(|c| c.holds(card, me, open)),
 			Left::Nodes { issues, .. } => issues.contains(&card.link),
@@ -1413,6 +1475,7 @@ impl std::fmt::Display for SortKey {
 			SortKey::Created => f.write_str("created"),
 			SortKey::Assignee(first) if *first == [Person::Me] => f.write_str("assignee"),
 			SortKey::Assignee(first) => write!(f, "assignee:{}", first.iter().map(ToString::to_string).collect::<Vec<_>>().join(">")),
+			SortKey::Fn(name) => write!(f, "fn:{name}"),
 		}
 	}
 }
@@ -1420,6 +1483,12 @@ impl FromStr for SortKey {
 	type Err = strum::ParseError;
 
 	fn from_str(s: &str) -> Result<Self, strum::ParseError> {
+		if let Some(name) = s.strip_prefix("fn:") {
+			return match name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+				true => Ok(SortKey::Fn(name.into())),
+				false => Err(strum::ParseError::VariantNotFound),
+			};
+		}
 		match s.strip_prefix("assignee") {
 			Some("") => Ok(SortKey::Assignee(vec![Person::Me])),
 			Some(listed) => match listed.strip_prefix(':') {
@@ -1963,7 +2032,10 @@ mod tests {
 		.map(|(q, slice)| {
 			let within = slice.map_or_else(Within::default, |s| s.parse::<Slice>().unwrap().within(&board, &orgs).unwrap());
 			let mut hits = q.parse::<Query>().unwrap().run(&within, &board.cards, None).unwrap();
-			Order::try_from("number".to_string()).unwrap().apply(&board.cards, &mut hits, &kanban(), None).unwrap();
+			Order::try_from("number".to_string())
+				.unwrap()
+				.apply(&board.cards, &mut hits, &kanban(), None, &Keys::new())
+				.unwrap();
 			let groups = group(&board.cards, &hits, &by, &kanban(), &within).unwrap();
 			let shown = groups.iter().filter(|(_, m)| !m.is_empty()).map(|(key, members)| {
 				let members = members.iter().map(|p| {
@@ -2027,7 +2099,7 @@ mod tests {
 			let order = Order::try_from(s.to_string()).expect("an order as views store it");
 			assert_eq!(order.to_string(), s);
 			let mut sorted = hits.clone();
-			order.apply(&cards, &mut sorted, &kanban(), Some("bob")).unwrap();
+			order.apply(&cards, &mut sorted, &kanban(), Some("bob"), &Keys::new()).unwrap();
 			format!("{s}: {}", titles(&cards, &sorted))
 		})
 		.collect();
@@ -2053,5 +2125,46 @@ mod tests {
 		assignee:@me>ann: bump deps · Untyped idea · Dark mode · Typo in README · Crash on save
 		assignee:: bump deps · Untyped idea · Crash on save · Typo in README · Dark mode
 		");
+	}
+
+	#[test]
+	fn a_fn_key_combines_fields_in_one_level() {
+		let cards = cards();
+		let hits: Vec<usize> = (0..cards.len()).collect();
+		let urgency: Vec<Option<Computed>> = cards.iter().map(|c| Some(Computed::Number(f64::from(c.importance?) / f64::from(c.hours?)))).collect(); // as `def urgency(c): return c["importance"] / c["hours"]` gives it
+		let keys = Keys::from([("urgency".to_string(), urgency)]);
+		let out: Vec<String> = ["importance,hours", "-fn:urgency", "fn:urgency,-number"]
+			.into_iter()
+			.map(|s| {
+				let order: Order = s.parse().unwrap();
+				assert_eq!(order.to_string(), s);
+				let mut sorted = hits.clone();
+				order.apply(&cards, &mut sorted, &kanban(), None, &keys).unwrap();
+				format!("{s}: {}", titles(&cards, &sorted))
+			})
+			.collect();
+		insta::assert_snapshot!(out.join("\n"), @"
+		importance,hours: Untyped idea · bump deps · Crash on save · Dark mode · Typo in README
+		-fn:urgency: Dark mode · bump deps · Untyped idea · Crash on save · Typo in README
+		fn:urgency,-number: Untyped idea · bump deps · Dark mode · Typo in README · Crash on save
+		");
+		assert!("fn:".parse::<Order>().is_err());
+	}
+
+	#[test]
+	fn a_keep_ors_across_facets() {
+		let cards = cards();
+		let dropped = cards
+			.iter()
+			.filter(|c| !(c.link.project().repo() == "lib" || c.labels.contains(&"t:bug".to_string())))
+			.map(|c| c.link.clone())
+			.collect();
+		let within = Within::default().without(dropped); // as `def keep(c): return c["repo"] == "lib" or "t:bug" in c["labels"]` drops them
+		let hits = Query::from_str("is:open").unwrap().run(&within, &cards, None).unwrap();
+		let tallied = Query::default().tally(Facet::Type, &within, &cards, None).unwrap();
+		insta::assert_snapshot!(format!("{}\n{tallied:?}", titles(&cards, &hits)), @r#"
+		Crash on save · bump deps
+		[Tally { value: "bug", count: 2, picked: None }, Tally { value: "chore", count: 1, picked: None }]
+		"#);
 	}
 }
