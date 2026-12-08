@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use nucleo_matcher::{
 	Matcher, Utf32Str, Utf32String,
 	pattern::{Atom, AtomKind, CaseMatching, Normalization},
@@ -16,7 +18,7 @@ pub(super) struct Prepared {
 	/// Text, not `Utf32String`: it is never fuzzy-matched, and turning megabytes of it into graphemes dwarfs the search.
 	pub body: String,
 	/// `body` lowercased, once a term ignoring case and not of ASCII alone searches it.
-	folded: std::sync::OnceLock<String>,
+	folded: OnceLock<String>,
 	title: Utf32String,
 	context: Utf32String,
 	/// Char offset of the title within `line`.
@@ -35,7 +37,7 @@ impl Prepared {
 			title: c.title.as_str().into(),
 			context: context.as_str().into(),
 			body: c.body,
-			folded: std::sync::OnceLock::new(),
+			folded: OnceLock::new(),
 			line,
 			title_offset,
 		}
@@ -148,7 +150,7 @@ impl Term {
 		};
 		let mut best = None;
 		for start in starts {
-			let quality = classify_text(haystack, start, needle.len());
+			let quality = classify_text(haystack, start..start + needle.len());
 			if best.is_none_or(|b| quality > b) {
 				best = Some(quality);
 			}
@@ -403,10 +405,10 @@ fn classify(haystack: Utf32Str<'_>, indices: &[u32]) -> Quality {
 	}
 }
 
-/// [`classify`] over text: `len` bytes at byte `start`.
-fn classify_text(haystack: &str, start: usize, len: usize) -> Quality {
+/// [`classify`] over text: the bytes `found`.
+fn classify_text(haystack: &str, found: std::ops::Range<usize>) -> Quality {
 	let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-	match (boundary(haystack[..start].chars().next_back()), boundary(haystack[start + len..].chars().next())) {
+	match (boundary(haystack[..found.start].chars().next_back()), boundary(haystack[found.end..].chars().next())) {
 		(true, true) => Quality::WholeWord,
 		(true, false) => Quality::WordPrefix,
 		_ => Quality::Substring,
