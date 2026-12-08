@@ -532,7 +532,7 @@ fn kind(value: &Computed) -> String {
 /// What a view's logic runs on: the board and the open workspace's lens.
 fn watch(ctx: &Ctx) {
 	ctx.board.read();
-	ctx.lens.read();
+	ctx.applied.read();
 }
 
 fn read(memo: Option<serde_json::Value>, me: Option<String>) -> serde_json::Map<String, serde_json::Value> {
@@ -554,7 +554,7 @@ fn cards(ctx: Ctx) -> Cards {
 
 /// Indices into the board's cards of what the open workspace shows, narrowed by `narrowed`.
 fn shown(ctx: &Ctx, narrowed: Option<&str>) -> Result<Vec<usize>, String> {
-	let lens = ctx.lens.peek().clone().ok_or("no workspace is open")?;
+	let lens = ctx.applied.peek().clone().ok_or("no workspace is open")?;
 	let query: Query = match narrowed {
 		Some(q) => format!("{} {q}", lens.search).parse().map_err(|e| format!("{q}: {e}"))?,
 		None => lens.search,

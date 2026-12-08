@@ -68,6 +68,8 @@ extern "C" {
 
 /// How long what settles is let settle.
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(800);
+/// How long the lens holds still before the tiles run it: picks made in a row are run once.
+const HELD: std::time::Duration = std::time::Duration::from_millis(400);
 /// A wait of so many ms is one.
 const NOTICED: f64 = 200.0;
 const PANEL_MIN: MinSize = MinSize::Rem { w: 16.0, h: 8.0 };
@@ -99,8 +101,10 @@ struct Ctx {
 	workspace: Signal<Option<String>>,
 	/// Others' workspaces the viewer is a member of, by id, as last read; a reader's own edits of one over it.
 	joined: Signal<BTreeMap<String, Joined>>,
-	/// What every tile runs: the open workspace's. None: none is open.
+	/// The open workspace's, as edited. None: none is open.
 	lens: Memo<Option<Lens>>,
+	/// What every tile runs: `lens`, once it held still.
+	applied: Signal<Option<Lens>>,
 	/// What its script makes of the board; the error: why it shows nothing.
 	lensed: Memo<Result<logic::Lensed, String>>,
 	/// The server's, as last read.
@@ -198,7 +202,7 @@ impl Ctx {
 
 	/// What every view shows: the open workspace's lens.
 	fn need(&self) -> Option<Need> {
-		let Lens { mut search, scope, .. } = self.lens.read().clone()?;
+		let Lens { mut search, scope, .. } = self.applied.read().clone()?;
 		search.narrow(&scope.terms(&self.orgs()));
 		Some(Need::Query(search))
 	}
@@ -263,7 +267,7 @@ impl Ctx {
 	/// What the open workspace's scope and script leave in; the error: nothing of it is on the board, as far as that is
 	/// here, or the script fails.
 	fn within(&self) -> Result<Within, String> {
-		match &*self.lens.read() {
+		match &*self.applied.read() {
 			None => Ok(Within::default()),
 			Some(Lens { scope, .. }) => {
 				let within = self.left_in(scope).ok_or_else(|| format!("nothing of {scope} is on the board: pick another scope"))?;
@@ -397,6 +401,11 @@ impl Ctx {
 			&self.workspace.peek(),
 			&self.viewing.peek(),
 		)
+	}
+
+	/// The tiles show a lens since edited: they catch up once it holds still.
+	fn applying(&self) -> bool {
+		*self.lens.read() != *self.applied.read()
 	}
 
 	fn none_open(&self) {
@@ -1161,8 +1170,9 @@ fn Shell() -> Element {
 			let (workspace, viewing, joined) = (Signal::new(None), Signal::new(None), Signal::new(BTreeMap::new()));
 			let board = Memo::new(move || sync::shown(&stored.read(), &pending.read()));
 			let lens = Memo::new(move || lens(&setup.read(), &library.read(), &joined.read(), &unsaved.read(), &workspace.read(), &viewing.read()));
+			let applied = Signal::new(None::<Lens>);
 			let scripted = Memo::new(move || {
-				let lens = lens.read();
+				let lens = applied.read();
 				let script = lens.as_ref().and_then(|l| l.script.clone());
 				let keys: Vec<String> = lens
 					.iter()
@@ -1180,6 +1190,7 @@ fn Shell() -> Element {
 				workspace,
 				joined,
 				lens,
+				applied,
 				lensed: Memo::new(move || {
 					let (script, keys) = &*scripted.read();
 					logic::lensed(&board.read(), script.as_deref(), keys, setup.read().as_ref().and_then(|s| s.me.clone()))
@@ -1258,6 +1269,29 @@ fn Shell() -> Element {
 			false => "window.onbeforeunload = null",
 		});
 	});
+	let mut holding = use_signal(|| None::<dioxus::core::Task>);
+	let mut of = use_signal(|| None::<(Option<String>, Option<String>)>); // the workspace `applied` is of: another's is shown at once
+	use_effect(move || {
+		let now = ctx.lens.read().clone();
+		let at = (ctx.workspace.read().clone(), ctx.viewing.read().as_ref().map(|s| s.link.to_string()));
+		let mut applied = ctx.applied;
+		if let Some(task) = holding.take() {
+			task.cancel();
+		}
+		let (held, opened) = {
+			let was = applied.peek();
+			(*was == now, was.is_none() || now.is_none() || of.peek().as_ref() != Some(&at))
+		};
+		of.set(Some(at));
+		match (held, opened) {
+			(true, _) => {}
+			(false, true) => applied.set(now),
+			(false, false) => holding.set(Some(spawn(async move {
+				gloo_timers::future::sleep(HELD).await;
+				applied.set(ctx.lens.peek().clone());
+			}))),
+		}
+	});
 	let kept = use_callback(move |band| ctx.open_tiles()?.remove(&band));
 	use_kept(ctx.api, ctx.seen, kept, use_callback(move |made| ctx.keep_tiles(made)));
 	use_hook(started);
@@ -1276,7 +1310,7 @@ fn Shell() -> Element {
 							view::Empty { glyph: icons::Glyph::Alert, error: true, title: "The board didn't load", body: why }
 						}
 					}
-					div { class: "absolute inset-0",
+					div { class: if ctx.applying() { "absolute inset-0 opacity-60 blur-[1px] transition-[filter,opacity] duration-150" } else { "absolute inset-0 transition-[filter,opacity] duration-150" },
 						PackedArea {
 							panels: ctx.panels,
 							on_band: Some(Callback::new(move |api: PackedApi| {

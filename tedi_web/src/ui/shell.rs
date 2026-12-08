@@ -9,6 +9,7 @@ use tilers::dioxus::{Band, PanelId};
 use super::{
 	Ctx, Editing, Modal,
 	card::{Avatar, Faces},
+	filter,
 	icons::{Glyph, Icon},
 	kit::{IconBtn, Kbd},
 	library::{NameForm, fork},
@@ -419,7 +420,7 @@ fn ShelfRow(row: Row) -> Element {
 	}
 }
 
-/// The open workspace's name and menu; on a phone the shelves and the palette beside it.
+/// The open workspace's name and menu, then its scope; on a phone the shelves and the palette beside it.
 #[component]
 pub(super) fn TopBar() -> Element {
 	let ctx = use_context::<Ctx>();
@@ -443,6 +444,10 @@ pub(super) fn TopBar() -> Element {
 		div { class: "flex h-(--size-topbar) shrink-0 items-center gap-2 border-b border-border-subtle bg-muted px-2",
 			button { r#type: "button", class: "flex size-7 items-center justify-center text-ink-soft md:hidden", aria_label: "Shelves", onclick: move |_| sheet.set(true), Icon { glyph: Glyph::Menu } }
 			workspace::WorkspaceSelect {}
+			if let Some(lens) = ctx.lens.read().as_ref() {
+				span { class: "text-body text-ink-faint", "/" }
+				filter::ScopeLine { scope: lens.scope.clone() }
+			}
 			div { class: "flex-1" }
 			if let Some(band) = band {
 				span { class: "hidden h-5 items-center rounded-[var(--control-radius)] border border-border-subtle px-1.5 text-mono-s text-ink-soft md:inline-flex", title: "the arrangement live for this window's width", "{band}" }

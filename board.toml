@@ -22,19 +22,6 @@ def on_changed(ctx):
 '''
 
 [[board.views]]
-name = "mine"
-group_by = "state:kanban"
-shown = ["repo", "number", "importance", "hours", "type", "labels", "blockers", "prs", "updated"]
-logic = '''
-def on_seen(ctx):
-    ctx.remember([c["link"] for c in ctx.cards("assignee:@me")])
-
-def on_changed(ctx):
-    seen = ctx.memo or []
-    ctx.badge(len([c for c in ctx.cards("assignee:@me") if c["link"] not in seen]))
-'''
-
-[[board.views]]
 name = "repo"
 group_by = "repo"
 shown = ["number", "assignees", "importance", "hours", "type", "labels", "blockers", "prs", "updated"]

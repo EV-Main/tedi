@@ -366,7 +366,7 @@ pub async fn sync_embedded_issue_changes(buffers: &[String], mode: SyncMode) -> 
 pub async fn search(query: &str, kind: SearchKind) -> Result<()> {
 	let (paths, candidates): (Vec<PathBuf>, Vec<Candidate>) = Local::issue_candidates()?.into_iter().filter(|(path, _)| !path.extension().is_some_and(|e| e == "bak")).unzip();
 	let mut links: Vec<IssueLink> = Vec::new();
-	for i in tedi_utils::search::rank(&candidates, kind, query)? {
+	for i in tedi_utils::search::rank(candidates, kind, query)? {
 		let path = &paths[i];
 		// Directory issues match on `__main__.md`; take the issue number from the parent dir.
 		let index_path = match path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(tedi_core::MAIN_ISSUE_FILENAME)) {

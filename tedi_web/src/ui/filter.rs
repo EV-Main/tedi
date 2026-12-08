@@ -44,7 +44,9 @@ pub(super) fn FilterBar() -> Element {
 	};
 	rsx! {
 		div { class: if compact { "flex shrink-0 flex-col gap-2 border-b border-border-subtle bg-card p-2" } else { "flex shrink-0 flex-col gap-1.5 border-b border-border-subtle bg-card px-3 py-2" },
-			ScopeLine { scope: lens.scope.clone() }
+			if compact {
+				ScopeLine { scope: lens.scope.clone() } // wider, it sits beside the workspace's name
+			}
 			div { class: if compact { "flex items-center gap-2" } else { "flex flex-wrap items-start gap-2" },
 				Filters { lens: lens.clone() }
 				Search { key: "{of}", search: lens.search.clone(), scope: lens.scope.clone() }
@@ -75,7 +77,7 @@ pub(super) fn FilterBar() -> Element {
 /// `ev-main / service-arb / site ×`: a point of the chain. A click opens where else to start from, beside the editor of
 /// what it is: a start picked is what the editor starts from.
 #[component]
-fn ScopeLine(scope: Slice) -> Element {
+pub(super) fn ScopeLine(scope: Slice) -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut open = use_signal(|| false);
 	let editable = match &scope {
@@ -509,7 +511,8 @@ fn People(at: usize, listed: Vec<Person>) -> Element {
 	}
 }
 
-/// `⟳`: every watched repo pulled from GitHub now; lit until the board reloads.
+/// `⟳`: every watched repo pulled from GitHub now; spinning until the board reloads, and while the tiles catch up
+/// with the lens.
 #[component]
 fn Refresh() -> Element {
 	let ctx = use_context::<Ctx>();
@@ -518,12 +521,20 @@ fn Refresh() -> Element {
 		ctx.board.read();
 		pulling.set(false);
 	});
+	let (pulling_now, applying) = (pulling(), ctx.applying());
 	rsx! {
-		IconBtn {
-			glyph: Glyph::Sync,
-			active: pulling(),
-			title: if pulling() { "Pulling from GitHub…" } else { "Pull every watched repo from GitHub now" },
-			onclick: move |_| {
+		button {
+			r#type: "button",
+			class: if pulling_now { "inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--control-radius)] bg-active text-ink" } else { "inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--control-radius)] text-ink-soft hover:bg-hover hover:text-ink" },
+			title: match (pulling_now, applying) {
+				(true, _) => "Pulling from GitHub…",
+				(false, true) => "Filtering…",
+				(false, false) => "Pull every watched repo from GitHub now",
+			},
+			aria_label: "Pull every watched repo from GitHub now",
+			aria_busy: pulling_now || applying,
+			onclick: move |e: MouseEvent| {
+				e.stop_propagation();
 				pulling.set(true);
 				spawn(async move {
 					if let Err(e) = crate::api::refresh().await {
@@ -532,6 +543,7 @@ fn Refresh() -> Element {
 					}
 				});
 			},
+			Icon { glyph: Glyph::Sync, class: if pulling_now || applying { "size-4 shrink-0 animate-spin" } else { "size-4 shrink-0" } }
 		}
 	}
 }
@@ -669,14 +681,15 @@ fn LensScript(lens: Lens, onclose: EventHandler<()>) -> Element {
 	let lensed = ctx.lensed.read().clone();
 	let board = ctx.board.read();
 	let me = ctx.me();
-	let all = ctx
-		.left_in(&lens.scope)
-		.and_then(|w| lens.search.run(&w, &board.cards, me.as_deref()).ok())
+	let applied = ctx.applied.read().clone(); // what the script ran on, not what is being typed; none before its first run
+	let all = applied
+		.as_ref()
+		.and_then(|a| ctx.left_in(&a.scope).and_then(|w| a.search.run(&w, &board.cards, me.as_deref()).ok()))
 		.map_or(0, |h| h.len()); // what the search can't run, it shows nothing of
-	let key = lens.sort.keys().iter().find(|s| matches!(s.by, SortKey::Fn(_))).cloned();
-	let shown: Option<Vec<usize>> = ctx.within().ok().and_then(|w| {
-		let mut hits = lens.search.run(&w, &board.cards, me.as_deref()).ok()?;
-		lens.sort.apply(&board.cards, &mut hits, &ctx.workflows(), me.as_deref(), &ctx.keys()).ok()?;
+	let key = applied.as_ref().and_then(|a| a.sort.keys().iter().find(|s| matches!(s.by, SortKey::Fn(_))).cloned());
+	let shown: Option<Vec<usize>> = applied.as_ref().and_then(|a| {
+		let mut hits = a.search.run(&ctx.within().ok()?, &board.cards, me.as_deref()).ok()?;
+		a.sort.apply(&board.cards, &mut hits, &ctx.workflows(), me.as_deref(), &ctx.keys()).ok()?;
 		Some(hits)
 	});
 	let count = match (&lensed, &shown) {

@@ -13,6 +13,7 @@ default = ["picker"]
 picker = ["dep:skim"]
 
 [dependencies]
+memchr.workspace = true
 nucleo-matcher.workspace = true
 regex.workspace = true
 skim = { workspace = true, optional = true }

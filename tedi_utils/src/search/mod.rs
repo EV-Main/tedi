@@ -54,16 +54,16 @@ pub enum SearchError {
 }
 
 /// Indices of the candidates matching `query`, best first.
-pub fn rank(candidates: &[Candidate], kind: SearchKind, query: &str) -> Result<Vec<usize>, SearchError> {
+pub fn rank(candidates: Vec<Candidate>, kind: SearchKind, query: &str) -> Result<Vec<usize>, SearchError> {
 	let query = Query::parse(kind, query)?;
-	let prepared: Vec<Prepared> = candidates.iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
+	let prepared: Vec<Prepared> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
 	Ok(ranked(&prepared, &query).into_iter().map(|(index, _)| index).collect())
 }
 
 /// 0 matches → `None`; 1, or 1 with every term contiguous in its row → it; else interactive picker over all candidates, prefilled with `query`.
 #[cfg(feature = "picker")]
 pub async fn pick(candidates: Vec<Candidate>, kind: SearchKind, query: Option<&str>) -> Result<Option<usize>, SearchError> {
-	let prepared: Vec<Prepared> = candidates.iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
+	let prepared: Vec<Prepared> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
 	let Some(q) = query else {
 		return picker::run(prepared, kind, "").await;
 	};

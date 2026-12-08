@@ -359,7 +359,7 @@ impl Query {
 				body: cards[i].body.clone(),
 			})
 			.collect();
-		Ok(tedi_utils::search::rank(&candidates, tedi_utils::search::SearchKind::Fuzzy, &self.text)?
+		Ok(tedi_utils::search::rank(candidates, tedi_utils::search::SearchKind::Fuzzy, &self.text)?
 			.into_iter()
 			.map(|i| passing[i])
 			.collect())
@@ -433,7 +433,7 @@ impl Query {
 	}
 
 	/// Every value of `facet` the query's hits `within` take, with the facet's own clauses lifted (never
-	/// `within`), most taken first; and each value those clauses pick, taken or not.
+	/// `within`), most taken first, `me` among the assignees as `@me` too; and each value those clauses pick, taken or not.
 	pub fn tally(&self, facet: Facet, within: &Within, cards: &[Card], me: Option<&str>) -> Result<Vec<Tally>, QueryError> {
 		let mut rest = self.clone();
 		rest.clear(facet);
@@ -447,6 +447,14 @@ impl Query {
 					Some((_, n)) => *n += 1,
 					None => counted.push((value, 1)),
 				}
+			}
+		}
+		if facet == Facet::Assignee
+			&& let Some(me) = me
+		{
+			let mine = hits.iter().filter(|&&i| cards[i].assignees.iter().any(|a| a == me)).count();
+			if mine > 0 {
+				counted.push((Filter::Assignee(Some(Person::Me)), mine)); // beside their login: a query naming it reads the same to whoever opens it
 			}
 		}
 		let own: Vec<&Clause> = self.clauses.iter().filter(|c| c.facet() == facet).collect();
@@ -1748,12 +1756,24 @@ mod tests {
 	fn a_tallied_value_picks_what_it_counted() {
 		let cards = cards();
 		for facet in <Facet as strum::IntoEnumIterator>::iter() {
-			for t in Query::default().tally(facet, &Within::default(), &cards, None).unwrap() {
+			for t in Query::default().tally(facet, &Within::default(), &cards, Some("ann")).unwrap() {
 				let mut q = Query::default();
 				q.toggle(facet, &t.value, false).unwrap();
-				assert_eq!(q.run(&Within::default(), &cards, None).unwrap().len(), t.count, "{q}");
+				assert_eq!(q.run(&Within::default(), &cards, Some("ann")).unwrap().len(), t.count, "{q}");
 			}
 		}
+	}
+
+	#[test]
+	fn the_viewer_is_offered_as_me() {
+		let cards = cards();
+		let shown = |me: Option<&str>| -> Vec<String> {
+			let tallies = Query::default().tally(Facet::Assignee, &Within::default(), &cards, me).unwrap();
+			tallies.iter().map(|t| format!("{} {}", t.value, t.count)).collect()
+		};
+		assert_eq!(shown(Some("ann")), ["none 2", "@me 2", "ann 2", "bob 2"]);
+		assert_eq!(shown(Some("cat")), ["none 2", "ann 2", "bob 2"], "a viewer on none of them");
+		assert_eq!(shown(None), ["none 2", "ann 2", "bob 2"], "nobody to be");
 	}
 
 	#[test]

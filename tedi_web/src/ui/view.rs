@@ -223,7 +223,7 @@ pub(super) fn outcome(ctx: &Ctx, by: &Boxing) -> Option<Result<Groups, String>> 
 		Boxing::Groups(by) => by,
 		Boxing::Chain => &GroupBy::Nothing,
 	};
-	let lens = ctx.lens.read().clone()?;
+	let lens = ctx.applied.read().clone()?;
 	let board = ctx.board.read();
 	let cards = &board.cards;
 	let workflows = ctx.workflows();
@@ -529,7 +529,7 @@ fn Column(group: String) -> Element {
 	let draggable = matches!(by, GroupBy::State(_));
 	let board = ctx.board.read();
 	let cards = &board.cards;
-	let order: Option<Order> = ctx.lens.read().as_ref().map(|l| l.sort.clone());
+	let order: Option<Order> = ctx.applied.read().as_ref().map(|l| l.sort.clone());
 	let groups = lanes.groups.read();
 	let members = groups.iter().find(|(k, _)| *k == group).map_or(&[][..], |(_, m)| m.as_slice());
 	let shown = lanes.view.read().shown.clone();

@@ -53,7 +53,7 @@ pub(super) fn Chain(view: View, groups: Groups, edit: Callback<ViewPart>) -> Ele
 			h.set(hits);
 		}
 	}));
-	let lens = ctx.lens.read();
+	let lens = ctx.applied.read();
 	match lens.as_ref().map(|l| &l.scope) {
 		Some(Slice::Point(point)) => rsx! {
 			div { class: "flex min-h-0 flex-1 overflow-auto", Node { key: "{point}", path: vec![point.clone()] } }

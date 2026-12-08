@@ -13,16 +13,17 @@ pub(super) struct Prepared {
 	pub index: usize,
 	/// The displayed row: context, then title.
 	pub line: String,
-	#[cfg(feature = "picker")]
+	/// Text, not `Utf32String`: it is never fuzzy-matched, and turning megabytes of it into graphemes dwarfs the search.
 	pub body: String,
+	/// `body` lowercased, once a term ignoring case and not of ASCII alone searches it.
+	folded: std::sync::OnceLock<String>,
 	title: Utf32String,
 	context: Utf32String,
-	body32: Utf32String,
 	/// Char offset of the title within `line`.
 	title_offset: usize,
 }
 impl Prepared {
-	pub fn new(index: usize, c: &Candidate) -> Self {
+	pub fn new(index: usize, c: Candidate) -> Self {
 		let context = c.context.join(SEPARATOR);
 		let line = match context.is_empty() {
 			true => c.title.clone(),
@@ -31,11 +32,10 @@ impl Prepared {
 		let title_offset = line.chars().count() - c.title.chars().count();
 		Self {
 			index,
-			#[cfg(feature = "picker")]
-			body: c.body.clone(),
 			title: c.title.as_str().into(),
 			context: context.as_str().into(),
-			body32: c.body.as_str().into(),
+			body: c.body,
+			folded: std::sync::OnceLock::new(),
 			line,
 			title_offset,
 		}
@@ -45,7 +45,7 @@ impl Prepared {
 		match field {
 			Field::Title => self.title.slice(..),
 			Field::Context => self.context.slice(..),
-			Field::Body => self.body32.slice(..),
+			Field::Body => unreachable!("the body is searched as text"),
 		}
 	}
 }
@@ -83,10 +83,10 @@ pub(super) struct Term {
 	exclude: Option<Exclude>,
 	/// Case-folded unless the term is case-sensitive.
 	needle: Vec<char>,
+	/// The needle as the body is searched for it: lowercased as the body is, unless the term is case-sensitive.
+	text: String,
 	ignore_case: bool,
 	atom: Atom,
-	/// Body is never fuzzy-matched: over long text a scatter hits almost everything.
-	body_atom: Atom,
 }
 impl Term {
 	/// Best hit across fields by [`TermHit::key`]: the first contiguous one in field order, else the first scatter.
@@ -105,24 +105,67 @@ impl Term {
 	}
 
 	fn hit_in(&self, c: &Prepared, field: Field, m: &mut Matcher) -> Option<TermHit> {
+		if field == Field::Body {
+			return self.hit_in_body(c);
+		}
 		let haystack = c.field(field);
-		let (atom, kind) = match (field, self.kind) {
-			(Field::Body, Kind::Fuzzy) => (&self.body_atom, Kind::Substring),
-			(_, kind) => (&self.atom, kind),
-		};
 		let mut indices = Vec::new();
-		let score = atom.indices(haystack, m, &mut indices)?;
+		let score = self.atom.indices(haystack, m, &mut indices)?;
 		let mut quality = classify(haystack, &indices);
-		if let Some((start, q)) = self.occurrences(haystack, kind).max_by_key(|&(start, q)| (q, std::cmp::Reverse(start)))
+		if let Some((start, q)) = self.occurrences(haystack, self.kind).max_by_key(|&(start, q)| (q, std::cmp::Reverse(start)))
 			&& q > quality
 		{
 			quality = q;
 			indices = (start as u32..(start + self.needle.len()) as u32).collect();
 		}
-		if kind == Kind::Word && quality != Quality::WholeWord {
+		if self.kind == Kind::Word && quality != Quality::WholeWord {
 			return None;
 		}
 		Some(TermHit { field, quality, score, indices })
+	}
+
+	/// The body is never fuzzy-matched (over long text a scatter hits almost everything): its best contiguous occurrence.
+	fn hit_in_body(&self, c: &Prepared) -> Option<TermHit> {
+		let needle = self.text.as_str();
+		let blind = self.ignore_case && needle.is_ascii(); // found case-blind in the body as it is, no folding it
+		let haystack = match self.ignore_case && !blind {
+			true => c.folded.get_or_init(|| c.body.to_lowercase()).as_str(),
+			false => c.body.as_str(),
+		};
+		let at = move |&start: &usize| {
+			let found = haystack.as_bytes().get(start..start + needle.len());
+			found.is_some_and(|b| if blind { b.eq_ignore_ascii_case(needle.as_bytes()) } else { b == needle.as_bytes() })
+		};
+		let starts: Box<dyn Iterator<Item = usize>> = match self.kind {
+			Kind::Prefix => Box::new(Some(0).into_iter().filter(at)),
+			Kind::Suffix => Box::new(haystack.len().checked_sub(needle.len()).into_iter().filter(at)),
+			Kind::Equal => Box::new((haystack.len() == needle.len()).then_some(0).into_iter().filter(at)),
+			Kind::Fuzzy | Kind::Substring | Kind::Word if blind => {
+				let first = needle.as_bytes()[0];
+				Box::new(memchr::memchr2_iter(first.to_ascii_lowercase(), first.to_ascii_uppercase(), haystack.as_bytes()).filter(at))
+			}
+			Kind::Fuzzy | Kind::Substring | Kind::Word => Box::new(haystack.match_indices(needle).map(|(start, _)| start)),
+		};
+		let mut best = None;
+		for start in starts {
+			let quality = classify_text(haystack, start, needle.len());
+			if best.is_none_or(|b| quality > b) {
+				best = Some(quality);
+			}
+			if quality == Quality::WholeWord {
+				break;
+			}
+		}
+		let quality = best?;
+		if self.kind == Kind::Word && quality != Quality::WholeWord {
+			return None;
+		}
+		Some(TermHit {
+			field: Field::Body,
+			quality,
+			score: 0, // no matcher reads it: its quality is all there is to rank by
+			indices: Vec::new(),
+		})
 	}
 
 	/// Contiguous occurrences of the needle allowed by `kind`'s anchoring, with their quality.
@@ -188,9 +231,9 @@ impl Term {
 			kind,
 			exclude,
 			needle: needle.chars().map(|c| fold(c, ignore_case)).collect(),
+			text: if ignore_case { needle.to_lowercase() } else { needle.to_string() },
 			ignore_case,
 			atom: atom_of(kind),
-			body_atom: atom_of(if kind == Kind::Fuzzy { Kind::Substring } else { kind }),
 		})
 	}
 }
@@ -360,6 +403,16 @@ fn classify(haystack: Utf32Str<'_>, indices: &[u32]) -> Quality {
 	}
 }
 
+/// [`classify`] over text: `len` bytes at byte `start`.
+fn classify_text(haystack: &str, start: usize, len: usize) -> Quality {
+	let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+	match (boundary(haystack[..start].chars().next_back()), boundary(haystack[start + len..].chars().next())) {
+		(true, true) => Quality::WholeWord,
+		(true, false) => Quality::WordPrefix,
+		_ => Quality::Substring,
+	}
+}
+
 fn fold(c: char, ignore_case: bool) -> char {
 	match ignore_case {
 		true => c.to_lowercase().next().expect("to_lowercase yields at least one char"),
@@ -417,7 +470,7 @@ mod tests {
 				body: body.to_string(),
 			})
 			.collect();
-		rank(&candidates, kind, query).unwrap().into_iter().map(|i| candidates[i].title.clone()).collect()
+		rank(candidates.clone(), kind, query).unwrap().into_iter().map(|i| candidates[i].title.clone()).collect()
 	}
 	use SearchKind::*;
 
@@ -504,6 +557,6 @@ mod tests {
 		assert_eq!(check(Regex, "r > #\\d alpha", &items), ["#1 alpha"]);
 		assert_eq!(check(RegexLine, "#1 alpha", &items), Vec::<String>::new());
 		assert_eq!(check(RegexLine, "o/r > #1.*", &items), ["#1 alpha"]);
-		assert!(rank(&[], Regex, "(").is_err());
+		assert!(rank(Vec::new(), Regex, "(").is_err());
 	}
 }
