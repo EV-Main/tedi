@@ -83,5 +83,5 @@ test("a box's badge is on its column's tab", async ({ page }) => {
 test("a script that never ends is cut short, and its tab says so", async ({ page }) => {
   await behind(page, [{ name: "Runaway", group_by: "state:kanban", logic: "def on_changed(ctx):\n    for i in range(1000000000):\n        pass\n" }]);
   await expect(badge(page, "view:Runaway")).toHaveText("!");
-  await expect(badge(page, "view:Runaway")).toHaveAttribute("title", /statements/);
+  await expect(badge(page, "view:Runaway")).toHaveAttribute("title", /ticks/);
 });

@@ -58,7 +58,14 @@ pub fn SprintTab(link: MilestoneLink) -> Element {
 	let ctx = use_context::<Ctx>();
 	let board = ctx.board.read();
 	let title = board.targets.iter().find(|t| t.link == link).map(|t| t.title.clone());
-	ctx.tab_label(Glyph::Sprint, &title.unwrap_or_else(|| format!("{}/{}", link.repo_info(), link.number()))) // not here yet, or closed
+	ctx.tab_label(Glyph::Sprint, &title.unwrap_or_else(|| format!("{}/{}", link.repo_info(), link.number())), None) // not here yet, or closed
+}
+
+/// A view's tab: its name, and what its logic shows.
+#[component]
+pub fn ViewTab(name: String) -> Element {
+	let ctx = use_context::<Ctx>();
+	ctx.tab_label(Glyph::View, &name, super::logic::badge(&ctx, &name, None))
 }
 
 #[component]
@@ -413,14 +420,19 @@ fn column(id: PanelId, key: String) -> DockPanel {
 #[component]
 fn ColumnHead(group: String) -> Element {
 	let lanes = use_context::<Lanes>();
+	let ctx = use_context::<Ctx>();
 	let tint = lanes.tint(&group);
 	let count = lanes.groups.read().iter().find(|(k, _)| *k == group).map_or(0, |(_, m)| m.len());
+	let badge = super::logic::badge(&ctx, &lanes.view.read().name, Some(&group));
 	let drop = use_drop(group.clone());
 	rsx! {
 		span { class: "flex items-center gap-1.5", ondragover: move |e| e.prevent_default(), ondrop: drop,
 			span { class: "size-2 shrink-0 rounded-full", style: match tint { Some(t) => format!("background: var(--tint-{t})"), None => "background: var(--ink-faint)".into() } }
 			span { class: "text-body font-medium text-ink", "{group}" }
 			span { class: "text-mono-s text-ink-soft", "{count}" }
+			if let Some(badge) = badge {
+				super::logic::Mark { badge }
+			}
 		}
 	}
 }

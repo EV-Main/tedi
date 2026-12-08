@@ -33,7 +33,7 @@ tedi_task_primitives = { path = "tedi_task_primitives", version = "0.20.1" }
 tedi_utils = { path = "tedi_utils", version = "0.20.1", default-features = false }
 tedi_web = { path = "tedi_web", version = "0.20.1" }
 
-allocative = "=0.3.4" # starlark 0.13's maps derive it over hashbrown 0.14, which 0.3.6 left
+allocative = "0.3.6"
 anyhow = "1"
 arrayvec = "0.7"
 ask_llm = { version = "^3.13.0" }
@@ -82,7 +82,7 @@ serde = { version = "^1.0.229", features = ["derive"] }
 serde_json = { version = "^1.0.154", features = ["std"] }
 skim = { version = "~5.9", default-features = false } # pinned to minor: we replace `App::matcher`, reachable only through `app_mut`
 smart-default = "^0.7"
-starlark = "=0.13.0" # 0.14 turns on serde_json's arbitrary_precision for the whole binary
+starlark = "=0.14.3" # turns on serde_json's arbitrary_precision for the whole binary: a number under a flatten or an untagged enum doesn't read back from JSON
 strum = { version = "0.28.0", features = ["derive"] }
 tempfile = "^3.27.0"
 thiserror = "2.0.21"

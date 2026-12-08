@@ -12,6 +12,7 @@ mod icons;
 mod issue;
 mod kit;
 mod library;
+mod logic;
 mod palette;
 mod route;
 mod scope;
@@ -148,6 +149,8 @@ struct Ctx {
 	settling: Signal<bool>,
 	/// How often each view was reverted: its columns remount on it.
 	relaid: Signal<HashMap<String, usize>>,
+	/// What each view's logic shows, by view.
+	badges: Signal<HashMap<String, logic::Badges>>,
 }
 impl Ctx {
 	/// The band the dock is laid out for: `Sm` is a phone, one tile at a time.
@@ -570,7 +573,15 @@ impl Ctx {
 	/// The panel `id` names, its content looked up afresh: a layout holds ids only.
 	fn panel(&self, id: PanelId) -> DockPanel {
 		let (glyph, title, content) = match id.0.split_once(':') {
-			Some(("view", name)) => (Glyph::View, name.to_string(), rsx! { view::ViewPanel { key: "{name}", name: name.to_string() } }),
+			Some(("view", name)) => {
+				return DockPanel {
+					label: Some(rsx! { view::ViewTab { name: name.to_string() } }),
+					title: name.to_string(),
+					content: rsx! { view::ViewPanel { key: "{name}", name: name.to_string() } },
+					id,
+					min: PANEL_MIN,
+				};
+			}
 			Some(("library", at)) => (Glyph::Search, "Library".to_string(), rsx! { library::LibraryPanel { at: at.to_string() } }),
 			Some(("sprint", at)) => match sprint_at(at) {
 				Some(link) => {
@@ -599,7 +610,7 @@ impl Ctx {
 			_ => (Glyph::Alert, id.0.clone(), rsx! { "Unknown panel {id.0}" }),
 		};
 		DockPanel {
-			label: Some(self.tab_label(glyph, &title)),
+			label: Some(self.tab_label(glyph, &title, None)),
 			id,
 			title,
 			content,
@@ -608,7 +619,7 @@ impl Ctx {
 	}
 
 	/// A tab as the design draws it (Figma: Tab): what it holds, and its title, which keeps its first word as the tab narrows.
-	pub(super) fn tab_label(&self, glyph: Glyph, title: &str) -> Element {
+	pub(super) fn tab_label(&self, glyph: Glyph, title: &str, badge: Option<Result<tedi_script::Badge, String>>) -> Element {
 		let (head, tail) = title.split_at(title.find(' ').unwrap_or(title.len()));
 		rsx! {
 			span { class: "flex min-w-0 items-center gap-1.5",
@@ -616,6 +627,9 @@ impl Ctx {
 				span { class: "line-clamp-1 break-all whitespace-normal text-body",
 					span { class: "whitespace-nowrap", "{head}" }
 					"{tail}"
+				}
+				if let Some(badge) = badge {
+					logic::Mark { badge }
 				}
 			}
 		}
@@ -943,6 +957,7 @@ fn supersedes(edit: &LibraryEdit, held: &LibraryEdit) -> bool {
 					(WorkspacePart::Tiles { band, .. }, WorkspacePart::Tiles { band: b, .. }) => band == b,
 					_ => discriminant(part) == discriminant(p),
 				},
+		(LibraryEdit::Memo { view, .. }, LibraryEdit::Memo { view: v, .. }) => view == v,
 		(LibraryEdit::View { view, part }, LibraryEdit::View { view: v, part: p }) =>
 			view == v
 				&& match (part, p) {
@@ -1167,6 +1182,7 @@ fn Shell() -> Element {
 				moving: Signal::new(0),
 				settling: Signal::new(true),
 				relaid: Signal::new(HashMap::new()),
+				badges: Signal::new(HashMap::new()),
 			}
 		})
 	});
@@ -1214,6 +1230,7 @@ fn Shell() -> Element {
 	use_hook(started);
 	rsx! {
 		Live {}
+		logic::Logic {}
 		div { class: "flex h-svh overflow-hidden bg-background text-ink",
 			shell::Nav {}
 			div { class: "flex min-w-0 flex-1 flex-col",

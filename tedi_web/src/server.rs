@@ -181,7 +181,7 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 		people: match (&settings().viewer, &viewer) {
 			(Viewer::Header { .. }, Some(_)) => accounts::people()?,
 			(Viewer::Header { .. }, None) => BTreeMap::new(), // anonymous: who has an account here is not theirs to learn
-			(Viewer::Operator { .. }, _) => BTreeMap::new(), // the operator alone, whose login is `me`
+			(Viewer::Operator { .. }, _) => BTreeMap::new(),  // the operator alone, whose login is `me`
 		},
 		viewer,
 		accounts: matches!(s.viewer, Viewer::Header { .. }),
@@ -576,45 +576,46 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 	}
 	let caller = Caller::of(headers).await?;
 	let repo = *caller.reach.repo(source_repo(source)?)?; // proposed as the viewer, through their own connection
-	caller.act(async {
-	let client = tedi_task_operations::github::client::get()?;
-	let history = client.file_history(repo, &source.path, &source.branch).await?;
-	let head = history
-		.last()
-		.and_then(|c| c.content.clone())
-		.ok_or_else(|| eyre!("{} holds no {} on {}", source.repo, source.path, source.branch))?;
-	let content = proposed(&head, &target, update, &construction)?;
-	let lines: Vec<Change> = match team.get(&target_item) {
-		Some(theirs) => diff(theirs, &construction),
-		None => Vec::new(),
-	};
-	let kind = match item.shelf() {
-		Shelf::Views => "view",
-		Shelf::Scopes => "scope",
-		Shelf::Workspaces => "workspace",
-	};
-	let title = format!("board: {} the {kind} {target}", if update { "update" } else { "add" });
-	let mut body = message.trim().to_string();
-	if !lines.is_empty() {
-		body.push_str("\n\n```diff\n");
-		for c in &lines {
-			body.push_str(&format!("{} {}\n", c.sign, c.text));
-		}
-		body.push_str("```");
-	}
-	body.push_str(&format!("\n\nProposed from the board by {me}."));
-	let slug: String = target.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-	let proposal = tedi_task_operations::github::FileProposal {
-		base: source.branch.clone(),
-		head: format!("board/{me}/{slug}-{}", jiff::Timestamp::now().as_second()),
-		path: source.path.clone(),
-		content,
-		title,
-		body,
-	};
-	Ok(client.propose_file(repo, &proposal).await?)
-	})
-	.await
+	caller
+		.act(async {
+			let client = tedi_task_operations::github::client::get()?;
+			let history = client.file_history(repo, &source.path, &source.branch).await?;
+			let head = history
+				.last()
+				.and_then(|c| c.content.clone())
+				.ok_or_else(|| eyre!("{} holds no {} on {}", source.repo, source.path, source.branch))?;
+			let content = proposed(&head, &target, update, &construction)?;
+			let lines: Vec<Change> = match team.get(&target_item) {
+				Some(theirs) => diff(theirs, &construction),
+				None => Vec::new(),
+			};
+			let kind = match item.shelf() {
+				Shelf::Views => "view",
+				Shelf::Scopes => "scope",
+				Shelf::Workspaces => "workspace",
+			};
+			let title = format!("board: {} the {kind} {target}", if update { "update" } else { "add" });
+			let mut body = message.trim().to_string();
+			if !lines.is_empty() {
+				body.push_str("\n\n```diff\n");
+				for c in &lines {
+					body.push_str(&format!("{} {}\n", c.sign, c.text));
+				}
+				body.push_str("```");
+			}
+			body.push_str(&format!("\n\nProposed from the board by {me}."));
+			let slug: String = target.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+			let proposal = tedi_task_operations::github::FileProposal {
+				base: source.branch.clone(),
+				head: format!("board/{me}/{slug}-{}", jiff::Timestamp::now().as_second()),
+				path: source.path.clone(),
+				content,
+				title,
+				body,
+			};
+			Ok(client.propose_file(repo, &proposal).await?)
+		})
+		.await
 }
 
 /// What `CHANGES` carries.
@@ -972,8 +973,7 @@ fn signed(headers: &HeaderMap) -> Result<Option<String>> {
 			Some(key) => key.to_str()?.to_string(),
 			None => return Ok(None),
 		},
-		Viewer::Operator { .. } =>
-			tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
+		Viewer::Operator { .. } => tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
 	};
 	plain(&key)?;
 	Ok(Some(key))
@@ -1128,6 +1128,9 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 		}
 		LibraryEdit::Drop { shelf, name } => {
 			let item = Item::new(shelf, name.clone());
+			if let Some(id) = library.ids.iter().find(|(_, i)| **i == item).map(|(id, _)| id.clone()) {
+				library.memos.remove(&id);
+			}
 			if !drop_kept(library, &item) {
 				bail!("{name} is not kept");
 			}
@@ -1239,6 +1242,13 @@ fn apply(library: &mut Library, edit: LibraryEdit, fetched: Option<Fetched>) -> 
 			library.access.retain(|_, a| *a != Access::default());
 		}
 		LibraryEdit::Join(_) | LibraryEdit::Leave(_) | LibraryEdit::Joined { .. } => unreachable!("landed on its owner's library"),
+		LibraryEdit::Memo { view, memo } => {
+			let kept = matches!(library.ids.get(&view), Some(Item::View(_))) || settings().views.iter().any(|v| v.name == view); // the team's are named by their name
+			if !kept {
+				bail!("no view of id {view} is kept here");
+			}
+			library.memos.insert(view, memo);
+		}
 		LibraryEdit::Pull(item) => {
 			let Fetched { construction, upstream, .. } = fetched.expect("fetched for a pull");
 			let forked = library.forks.iter_mut().find(|f| f.item == item).expect("found before fetching");
@@ -1440,6 +1450,7 @@ fn published<'a>(workflows: impl Iterator<Item = &'a String>, mut written: Vec<V
 				group_by: layout.clone(),
 				shown: Vec::new(), // nothing says what its cards show
 				boxes: Boxes::default(),
+				logic: None,
 			},
 		};
 		if view.group_by != layout {

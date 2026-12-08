@@ -33,7 +33,7 @@ web = [
     "dep:futures",
     "dep:gloo-timers",
     "dep:pulldown-cmark",
-    "dep:serde_json",
+    "dep:tedi_script",
     "jiff/js",
 ]
 # `#[server]` emits its handler half under this crate's own `server` feature.
@@ -49,7 +49,6 @@ server = [
     "dep:hmac",
     "dep:sha2",
     "dep:hex",
-    "dep:serde_json",
     "dep:tower-http",
     "dep:tracing",
     "dep:toml",
@@ -75,10 +74,11 @@ hmac = { workspace = true, optional = true }
 jiff.workspace = true
 pulldown-cmark = { workspace = true, optional = true }
 serde.workspace = true
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 strum.workspace = true
 tedi_core.workspace = true
+tedi_script = { workspace = true, optional = true }
 tedi_task_operations = { workspace = true, optional = true }
 tilers.workspace = true
 tokio = { workspace = true, features = ["sync", "net", "time", "macros"], optional = true }

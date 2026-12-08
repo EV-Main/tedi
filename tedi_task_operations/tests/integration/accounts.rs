@@ -320,7 +320,8 @@ fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
 	assert_eq!((&setup["viewer"], &setup["people"]), (&Value::Null, &json!({})), "nor who has an account here");
 	let (status, cards) = call(port, "POST", "/api/board", None, Some(json!({ "first": [] })));
 	assert_eq!(status, 200, "{cards}");
-	assert!(!cards.contains("Team task") && !cards.contains("Secret"), "{cards}");
+	assert!(!cards.contains("Team task"), "{cards}");
+	assert!(!cards.contains("Secret"), "{cards}");
 	for path in ["/api/library", "/api/joined", "/api/catalog"] {
 		assert_eq!(call(port, "GET", path, None, None).0, 200, "{path}");
 	}
@@ -328,7 +329,8 @@ fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
 
 	for (method, path, body) in attempts() {
 		let (status, answer) = call(port, method, path, None, body.clone());
-		assert!(!answer.contains("Secret") && !answer.contains("Team task"), "{path}: {answer}");
+		assert!(!answer.contains("Secret"), "{path}: {answer}");
+		assert!(!answer.contains("Team task"), "{path}: {answer}");
 		if REFUSED.contains(&path) || ["/api/library/edit", "/api/share", "/api/propose"].contains(&path) {
 			assert_ne!(status, 200, "{path} {body:?}: {answer}");
 		}

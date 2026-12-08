@@ -5,16 +5,15 @@ use std::{cell::RefCell, collections::BTreeMap, fmt};
 use allocative::Allocative;
 use serde_json::{Map, Value as Json};
 use starlark::{
-	codemap::FileSpanRef,
-	environment::{FrozenModule, GlobalsBuilder, LibraryExtension, Methods, MethodsBuilder, MethodsStatic, Module},
-	eval::{BeforeStmtFuncDyn, Evaluator},
+	environment::{FrozenModule, GlobalsBuilder, LibraryExtension, Methods, MethodsBuilder, Module},
+	eval::Evaluator,
 	starlark_module,
 	syntax::{AstModule, Dialect},
 	values::{Heap, NoSerialize, ProvidesStaticType, StarlarkValue, Value, none::NoneType, starlark_value},
 };
 
-/// Statements one load or one call runs: past it, it fails.
-pub const STATEMENTS: u64 = 1_000_000;
+/// Calls and loop iterations one load or one call runs: past it, it fails.
+pub const TICKS: u64 = 2_000_000;
 /// What one load or one call's heap may hold: past it, it fails.
 pub const HEAP: usize = 16 << 20;
 /// Frames deep.
@@ -97,29 +96,26 @@ impl Program {
 			..Dialect::Standard
 		};
 		let ast = AstModule::parse(name(role), src.to_owned(), &dialect).map_err(|e| e.to_string())?;
-		let module = Module::new();
-		{
-			let mut eval = Evaluator::new(&module);
-			capped(&mut eval);
-			eval.eval_module(ast, &globals()).map_err(|e| e.to_string())?;
-		}
-		for name in module.names() {
-			let name = name.as_str();
-			if !name.starts_with("on_") {
-				continue;
+		let module = Module::with_temp_heap(|module| {
+			{
+				let mut eval = Evaluator::new(&module);
+				capped(&mut eval);
+				eval.eval_module(ast, &globals()).map_err(|e| e.to_string())?;
 			}
-			match role.events().iter().find(|e| e.name() == name) {
-				None =>
-					return Err(format!(
-						"{name} is no event of a {}: {}",
-						self::name(role),
-						role.events().iter().map(|e| e.name()).collect::<Vec<_>>().join(", ")
-					)),
-				Some(_) if module.get(name).expect("listed").get_type() != "function" => return Err(format!("{name} is no def")),
-				Some(_) => {}
+			for name in module.names() {
+				let name = name.as_str();
+				if !name.starts_with("on_") {
+					continue;
+				}
+				let events = role.events().iter().map(|e| e.name()).collect::<Vec<_>>().join(", ");
+				match role.events().iter().find(|e| e.name() == name) {
+					None => return Err(format!("{name} is no event of a {}: {events}", self::name(role))),
+					Some(_) if module.get(name).expect("listed").get_type() != "function" => return Err(format!("{name} is no def")),
+					Some(_) => {}
+				}
 			}
-		}
-		let module = module.freeze().map_err(|e| format!("{e:?}"))?;
+			module.freeze().map_err(|e| format!("{e:?}"))
+		})?;
 		Ok(Self { module, role })
 	}
 
@@ -128,23 +124,25 @@ impl Program {
 	}
 
 	/// Runs `event`'s handler, if it defines one, on a `ctx` reading `attrs` and querying `cards`.
-	pub fn call(&self, event: Event, attrs: Map<String, Json>, cards: Option<&dyn Fn(Option<&str>) -> Result<Json, String>>) -> Result<Writes, String> {
+	pub fn call(&self, event: Event, attrs: Map<String, Json>, cards: Option<Cards>) -> Result<Writes, String> {
 		assert!(self.role.events().contains(&event), "{event} is no event of a {}", name(self.role));
-		let Some(handler) = self.module.get_option(event.name()).expect("a frozen module reads") else {
+		if !self.handles(event) {
 			return Ok(Writes::default());
-		};
+		}
 		let host = Host {
 			cards,
 			writes: RefCell::new(Writes::default()),
 		};
-		let module = Module::new();
-		{
+		Module::with_temp_heap(|module| {
 			let mut eval = Evaluator::new(&module);
 			capped(&mut eval);
 			eval.extra = Some(&host);
 			let ctx = module.heap().alloc_simple(Ctx { event, attrs });
-			eval.eval_function(handler.value(), &[ctx], &[]).map_err(|e| e.to_string())?;
-		}
+			let handler = self.module.get(event.name()).expect("it handles the event");
+			eval.eval_function(module.heap().access_owned_frozen_value(&handler), &[ctx], &[])
+				.map(drop)
+				.map_err(|e| e.to_string())
+		})?;
 		Ok(host.writes.into_inner())
 	}
 }
@@ -162,36 +160,22 @@ fn globals() -> starlark::environment::Globals {
 
 fn capped(eval: &mut Evaluator) {
 	eval.set_max_callstack_size(STACK).expect("set once, before running");
-	let cap: Box<dyn BeforeStmtFuncDyn> = Box::new(Cap { ran: 0 });
-	eval.before_stmt_for_dap(cap.into());
+	eval.set_max_tick_count(TICKS).expect("set once, before running");
+	eval.set_max_heap_size(HEAP).expect("set once, before running");
 }
 
-/// Ends a run before a statement past either cap.
-struct Cap {
-	ran: u64,
-}
-impl<'a, 'e: 'a> BeforeStmtFuncDyn<'a, 'e> for Cap {
-	fn call<'v>(&mut self, _: FileSpanRef, eval: &mut Evaluator<'v, 'a, 'e>) -> starlark::Result<()> {
-		self.ran += 1;
-		if self.ran > STATEMENTS {
-			return Err(anyhow::anyhow!("ran past {STATEMENTS} statements").into());
-		}
-		if eval.heap().allocated_bytes() > HEAP {
-			return Err(anyhow::anyhow!("its heap holds more than {} MiB", HEAP >> 20).into());
-		}
-		Ok(())
-	}
-}
+/// A view's cards, narrowed by a query.
+pub type Cards = Box<dyn Fn(Option<&str>) -> Result<Json, String>>;
 
 /// What a call's methods reach beyond their `ctx`.
 #[derive(ProvidesStaticType)]
-struct Host<'a> {
-	cards: Option<&'a dyn Fn(Option<&str>) -> Result<Json, String>>,
+struct Host {
+	cards: Option<Cards>,
 	writes: RefCell<Writes>,
 }
 
-fn host<'a, 'e>(eval: &Evaluator<'_, 'a, 'e>) -> &'a Host<'e> {
-	eval.extra.expect("set for every call").downcast_ref::<Host<'e>>().expect("a call's extra is its host")
+fn host<'a>(eval: &Evaluator<'_, 'a, '_>) -> &'a Host {
+	eval.extra.expect("set for every call").downcast_ref::<Host>().expect("a call's extra is its host")
 }
 
 /// A handler's one argument.
@@ -208,14 +192,15 @@ impl fmt::Display for Ctx {
 	}
 }
 
+starlark::methods_static!(CTX_METHODS = ctx_methods);
+
 #[starlark_value(type = "ctx", StarlarkTypeRepr, UnpackValue)]
 impl<'v> StarlarkValue<'v> for Ctx {
 	fn get_methods() -> Option<&'static Methods> {
-		static RES: MethodsStatic = MethodsStatic::new();
-		RES.methods(ctx_methods)
+		Some(CTX_METHODS.methods())
 	}
 
-	fn get_attr(&self, attribute: &str, heap: &'v Heap) -> Option<Value<'v>> {
+	fn get_attr(&self, attribute: &str, heap: Heap<'v>) -> Option<Value<'v>> {
 		self.attrs.get(attribute).map(|v| heap.alloc(v.clone()))
 	}
 
@@ -237,7 +222,7 @@ fn ctx_methods(builder: &mut MethodsBuilder) {
 	/// The cards the view shows, narrowed by `query`, the board's own query syntax.
 	fn cards<'v>(this: &Ctx, #[starlark(require = pos)] query: Option<&str>, eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
 		only(this, "cards", &[Event::OnChanged, Event::OnSeen])?;
-		let cards = host(eval).cards.expect("a view's call is given its cards");
+		let cards = host(eval).cards.as_ref().expect("a view's call is given its cards");
 		let found = cards(query).map_err(anyhow::Error::msg)?;
 		Ok(eval.heap().alloc(found))
 	}
@@ -311,22 +296,30 @@ mod tests {
 		assert!(Program::load("def on_seen(ctx):\n    pass\n", Role::Workflow).is_err());
 		assert!(Program::load("on_seen = 1\n", Role::View).is_err());
 		let helpers = Program::load("def count(xs):\n    return len(xs)\ndef on_changed(ctx):\n    ctx.badge(count(ctx.cards()))\n", Role::View).unwrap();
-		assert!(helpers.handles(Event::OnChanged) && !helpers.handles(Event::OnSeen));
+		assert!(helpers.handles(Event::OnChanged));
+		assert!(!helpers.handles(Event::OnSeen));
 	}
 
 	#[test]
 	fn caps_end_a_run() {
 		let forever = Program::load("def on_changed(ctx):\n    for i in range(1000000000):\n        pass\n", Role::View).unwrap();
-		let cards = |_: Option<&str>| Ok(json!([]));
-		let e = forever.call(Event::OnChanged, Map::new(), Some(&cards)).err().expect("capped");
-		assert!(e.contains("statements"), "{e}");
+		let cards = || -> Option<Cards> { Some(Box::new(|_| Ok(json!([])))) };
+		let e = forever.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		assert!(e.contains("ticks"), "{e}");
+		let nested = Program::load(
+			"def on_changed(ctx):\n    xs = list(range(1000))\n    ctx.badge(len([1 for a in xs for b in xs for c in xs if False]))\n",
+			Role::View,
+		)
+		.unwrap();
+		let e = nested.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		assert!(e.contains("ticks"), "{e}");
 		let greedy = Program::load(
 			"def on_changed(ctx):\n    x = []\n    for i in range(100000):\n        x.append('x' * 1000 + str(i))\n",
 			Role::View,
 		)
 		.unwrap();
-		let e = greedy.call(Event::OnChanged, Map::new(), Some(&cards)).err().expect("capped");
-		assert!(e.contains("MiB"), "{e}");
+		let e = greedy.call(Event::OnChanged, Map::new(), cards()).err().expect("capped");
+		assert!(e.contains("Heap memory limit"), "{e}");
 		assert!(Program::load("def f(n):\n    return f(n + 1)\nx = f(0)\n", Role::View).is_err());
 	}
 
@@ -346,15 +339,17 @@ mod tests {
 	fn a_view_badges_its_boxes_and_remembers() {
 		let src = "def on_changed(ctx):\n    ctx.badge(len(ctx.cards('is:pr')))\n    ctx.badge(True, box='review')\n    ctx.badge(0, box='draft')\ndef on_seen(ctx):\n    ctx.remember({'seen': [c['link'] for c in ctx.cards()], 'me': ctx.me})\n";
 		let p = Program::load(src, Role::View).unwrap();
-		let cards = |q: Option<&str>| {
-			Ok(match q {
-				Some("is:pr") => json!([{"link": "a"}, {"link": "b"}]),
-				_ => json!([{"link": "a"}]),
-			})
+		let cards = || -> Option<Cards> {
+			Some(Box::new(|q| {
+				Ok(match q {
+					Some("is:pr") => json!([{"link": "a"}, {"link": "b"}]),
+					_ => json!([{"link": "a"}]),
+				})
+			}))
 		};
-		let changed = p.call(Event::OnChanged, Map::new(), Some(&cards)).unwrap();
+		let changed = p.call(Event::OnChanged, Map::new(), cards()).unwrap();
 		assert_eq!(changed.badges, BTreeMap::from([(None, Badge::Count(2)), (Some("review".into()), Badge::Dot)]));
-		let seen = p.call(Event::OnSeen, attrs(json!({"me": "ann", "memo": null})), Some(&cards)).unwrap();
+		let seen = p.call(Event::OnSeen, attrs(json!({"me": "ann", "memo": null})), cards()).unwrap();
 		assert_eq!(seen.memo, Some(json!({"seen": ["a"], "me": "ann"})));
 	}
 }

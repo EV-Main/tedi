@@ -37,5 +37,5 @@ def on_changed(ctx):
 
 ## Running
 - **Writes buffer**: a call's writes apply once it returns. One that fails, or passes a cap, applies none.
-- **Caps**: `STATEMENTS` statements and `HEAP` bytes per load and per call, 100 frames deep.
+- **Caps**: `TICKS` calls and loop iterations and `HEAP` bytes per load and per call, 100 frames deep.
 - **Dialect**: Starlark's standard, without `load`; `json` beside the builtins. No IO, no clock but `ctx.now`.

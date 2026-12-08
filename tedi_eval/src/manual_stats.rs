@@ -345,7 +345,7 @@ impl Day {
 		let perfect_morning_condition = |d: &Day| {
 			d.morning.alarm_to_run_M_colon_S.is_some_and(|v| v.inner() < 10) //? is_some_and consumes self, why?
 				&& d.morning.run_to_shower_M_colon_S.is_some_and(|v| v.inner() <= 5)
-				&& d.morning.transcendential.eating_food.is_some_and(|v| v < 20)
+				&& d.morning.eating_food.is_some_and(|v| v < 20)
 				&& d.morning.breakfast_to_work.is_some_and(|v| v <= 5)
 		};
 		streak_update("perfect_morning", &perfect_morning_condition);
@@ -424,12 +424,6 @@ fn process_manual_updates<T: AsRef<Path>>(path: T, date_format: &str) -> Result<
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-struct Transcendential {
-	making_food: Option<usize>,
-	eating_food: Option<usize>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct Sleep {
 	yd_to_bed_t_plus: Option<i32>,
 	from_bed_t_plus: Option<i32>,
@@ -441,8 +435,8 @@ struct Morning {
 	alarm_to_run_M_colon_S: Option<Timelike>,
 	run: bool,
 	run_to_shower_M_colon_S: Option<Timelike>,
-	#[serde(flatten)]
-	transcendential: Transcendential,
+	making_food: Option<usize>,
+	eating_food: Option<usize>,
 	breakfast_to_work: Option<usize>,
 }
 
@@ -450,16 +444,16 @@ struct Morning {
 // could be called `_8h`
 struct Midday {
 	hours_of_work: Option<usize>,
-	#[serde(flatten)]
-	transcendential: Transcendential,
+	making_food: Option<usize>,
+	eating_food: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct Evening {
 	focus_meditation: usize, // fixed at 13m under current sota, but why not keep it flexible
 	nsdr: usize,
-	#[serde(flatten)]
-	transcendential: Transcendential,
+	making_food: Option<usize>,
+	eating_food: Option<usize>,
 }
 
 ///// Accounts only for the time that is objectively wasted, aggregate positive ev situtations are not counted here.
