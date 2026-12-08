@@ -1324,6 +1324,14 @@ thread_local! {
 	static GIT_STATE: RefCell<std::collections::HashMap<usize, GitState>> = RefCell::new(std::collections::HashMap::new());
 }
 
+/// The next context built at its address starts afresh.
+impl Drop for TestContext {
+	fn drop(&mut self) {
+		let id = get_ctx_id(self);
+		GIT_STATE.with(|state| _ = state.borrow_mut().remove(&id)); // a context that kept none has none to drop
+	}
+}
+
 fn get_ctx_id(ctx: &TestContext) -> usize {
 	ctx as *const TestContext as usize
 }

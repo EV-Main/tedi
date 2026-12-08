@@ -7,6 +7,7 @@ members = [
     "tedi_eval",
     "tedi_hooks",
     "tedi_md",
+    "tedi_script",
     "tedi_task_operations",
     "tedi_task_primitives",
     "tedi_utils",
@@ -26,11 +27,14 @@ tedi_core = { path = "tedi_core", version = "0.20.1" }
 tedi_eval = { path = "tedi_eval", version = "0.20.1" }
 tedi_hooks = { path = "tedi_hooks", version = "0.20.1" }
 tedi_md = { path = "tedi_md", version = "0.20.1" }
+tedi_script = { path = "tedi_script", version = "0.20.1" }
 tedi_task_operations = { path = "tedi_task_operations", version = "0.20.1" }
 tedi_task_primitives = { path = "tedi_task_primitives", version = "0.20.1" }
 tedi_utils = { path = "tedi_utils", version = "0.20.1", default-features = false }
 tedi_web = { path = "tedi_web", version = "0.20.1" }
 
+allocative = "=0.3.4" # starlark 0.13's maps derive it over hashbrown 0.14, which 0.3.6 left
+anyhow = "1"
 arrayvec = "0.7"
 ask_llm = { version = "^3.13.0" }
 async-trait = "^0.1.92"
@@ -78,6 +82,7 @@ serde = { version = "^1.0.229", features = ["derive"] }
 serde_json = { version = "^1.0.154", features = ["std"] }
 skim = { version = "~5.9", default-features = false } # pinned to minor: we replace `App::matcher`, reachable only through `app_mut`
 smart-default = "^0.7"
+starlark = "=0.13.0" # 0.14 turns on serde_json's arbitrary_precision for the whole binary
 strum = { version = "0.28.0", features = ["derive"] }
 tempfile = "^3.27.0"
 thiserror = "2.0.21"
@@ -118,6 +123,7 @@ libc = "0.2"
 rstest = "0.29"
 v_fixtures = { version = "^0.3.4" }
 walkdir = "2"
+wasm-bindgen-test = "0.3"
 #v_utils = { path = "../v_utils/v_utils" }
 #v_fixtures = { path = "../v_fixtures" }
 
@@ -139,3 +145,11 @@ unused_features = "allow"
 
 [workspace.lints.cargo]
 non_kebab_case_bins = "allow"
+
+# scripts evaluate two orders of magnitude slower unoptimized, past what a view's tab can wait
+[profile.dev.package.starlark]
+opt-level = 3
+[profile.dev.package.starlark_syntax]
+opt-level = 3
+[profile.dev.package.starlark_map]
+opt-level = 3

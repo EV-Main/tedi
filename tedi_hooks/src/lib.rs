@@ -3,6 +3,7 @@
 mod abi;
 mod builtin;
 mod dylib;
+mod script;
 
 use std::{
 	collections::HashMap,
@@ -90,6 +91,7 @@ impl Hooks {
 		let load = |named: &Named, role: Role, at: String| -> Result<Loaded1, LoadError> {
 			let hook: Box<dyn Hook> = match named {
 				Named::Builtin { builtin, params } => Box::new(builtin::Builtin::load(builtin, params, role, &workflow).map_err(|why| LoadError::Hook { at: at.clone(), why })?),
+				Named::Script { script, .. } => Box::new(script::Script::load(script, role).map_err(|why| LoadError::Hook { at: at.clone(), why })?),
 				Named::Dylib { lib, symbol, .. } => {
 					let lib = match (lib.is_relative(), dir) {
 						(true, Some(dir)) => dir.join(lib),
@@ -99,7 +101,7 @@ impl Hooks {
 					Box::new(dylib::Dylib::load(&lib, symbol, role).map_err(|why| LoadError::Hook { at: at.clone(), why })?)
 				}
 			};
-			let (Named::Builtin { params, .. } | Named::Dylib { params, .. }) = named;
+			let (Named::Builtin { params, .. } | Named::Dylib { params, .. } | Named::Script { params, .. }) = named;
 			Ok(Loaded1 { at, params: params.clone(), hook })
 		};
 		fn walk(buckets: &[Bucket], at: &mut Vec<String>, out: &mut Vec<(Vec<String>, Vec<Named>)>) {
@@ -205,6 +207,25 @@ struct Ctx<'a> {
 	now: Timestamp,
 	at: Moment<'a>,
 }
+impl Ctx<'_> {
+	/// What a hook reads: the card, its params, the workflow, now, and the move (entering) or the current state (a rule).
+	fn read(&self) -> serde_json::Map<String, serde_json::Value> {
+		let mut read = serde_json::json!({
+			"card": self.card,
+			"params": self.params,
+			"workflow": self.workflow,
+			"now": self.now,
+		});
+		match &self.at {
+			Moment::Entering { from, to, mover } => read["move"] = serde_json::json!({ "from": from, "to": to, "mover": mover }),
+			Moment::Pulled { current } => read["current"] = serde_json::json!(current),
+		}
+		match read {
+			serde_json::Value::Object(read) => read,
+			_ => unreachable!("built as an object"),
+		}
+	}
+}
 enum Moment<'a> {
 	Entering { from: Option<&'a State>, to: &'a State, mover: &'a Mover },
 	Pulled { current: Option<&'a State> },
@@ -222,6 +243,16 @@ struct Buffer {
 	move_to: Option<State>,
 }
 impl Buffer {
+	/// What a hook outside the builtins asked for, by name.
+	fn ask(&mut self, edits: Vec<(String, String)>, rejected: Option<String>, move_to: Option<String>) -> Result<(), String> {
+		for (field, value) in edits {
+			self.edit(field.parse().map_err(|_| format!("no field {field:?}"))?, value)?;
+		}
+		self.rejected = rejected;
+		self.move_to = move_to.map(|p| p.parse()).transpose().map_err(|e| format!("move_to: {e}"))?;
+		Ok(())
+	}
+
 	fn edit(&mut self, field: Field, value: String) -> Result<(), String> {
 		match field {
 			Field::Title | Field::Labels | Field::Assignees | Field::Body | Field::State => {
