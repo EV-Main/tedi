@@ -10,8 +10,8 @@ use tedi_core::{
 	board::Card,
 	workflow::{State, Trees},
 };
-pub use tedi_hooks::Mover;
 use tedi_hooks::{Entered, Hooks};
+pub use tedi_hooks::{Mover, Spec};
 
 use crate::{
 	Issue, IssueLink, LazyIssue,
@@ -28,8 +28,7 @@ pub struct Workflows {
 	hooks: BTreeMap<String, Hooks>,
 }
 impl Workflows {
-	/// Each by name, from what `specs` say it is: `preset:<name>`, or a workflow file.
-	pub fn load(specs: &BTreeMap<String, String>) -> Result<Self> {
+	pub fn load(specs: &BTreeMap<String, Spec>) -> Result<Self> {
 		let mut workflows = Self::default();
 		for (name, spec) in specs {
 			let (tree, hooks) = Hooks::load(spec).wrap_err_with(|| format!("the workflow {name} ({spec})"))?;

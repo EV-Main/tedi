@@ -1,5 +1,8 @@
 #![doc = include_str!("../README.md")]
 
+/// What a script author reads: this crate's README.
+pub const HELP: &str = include_str!("../README.md");
+
 use std::{cell::RefCell, collections::BTreeMap, fmt};
 
 use allocative::Allocative;
@@ -18,6 +21,9 @@ pub const TICKS: u64 = 2_000_000;
 pub const HEAP: usize = 16 << 20;
 /// Frames deep.
 const STACK: usize = 100;
+
+/// A view's cards, narrowed by a query.
+pub type Cards = Box<dyn Fn(Option<&str>) -> Result<Json, String>>;
 
 /// Who runs a program, and so which events it may handle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,9 +169,6 @@ fn capped(eval: &mut Evaluator) {
 	eval.set_max_tick_count(TICKS).expect("set once, before running");
 	eval.set_max_heap_size(HEAP).expect("set once, before running");
 }
-
-/// A view's cards, narrowed by a query.
-pub type Cards = Box<dyn Fn(Option<&str>) -> Result<Json, String>>;
 
 /// What a call's methods reach beyond their `ctx`.
 #[derive(ProvidesStaticType)]

@@ -63,6 +63,22 @@ pub enum Entered {
 	Rejected(String),
 }
 
+/// A workflow as a config names it: `preset:<name>` or a workflow file's path, or written out in place.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Spec {
+	Named(String),
+	Inline(Workflow),
+}
+impl std::fmt::Display for Spec {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Spec::Named(named) => f.write_str(named),
+			Spec::Inline(_) => f.write_str("inline"),
+		}
+	}
+}
+
 /// A workflow's hooks, loaded. Only the instance's operator configures one: a library is code run in their process.
 pub struct Hooks {
 	/// By bucket path.
@@ -70,23 +86,27 @@ pub struct Hooks {
 	rules: Vec<Loaded1>,
 }
 impl Hooks {
-	/// `preset:<name>`, or a workflow file; a library it names is found relative to the file.
-	pub fn load(spec: &str) -> Result<(Workflow, Self), LoadError> {
-		match spec.strip_prefix("preset:") {
+	/// A library a workflow file names is found relative to the file.
+	pub fn load(spec: &Spec) -> Result<(Workflow, Self), LoadError> {
+		let named = match spec {
+			Spec::Inline(workflow) => return Self::new(workflow.clone(), None),
+			Spec::Named(named) => named,
+		};
+		match named.strip_prefix("preset:") {
 			Some(name) => {
 				let (_, src) = PRESETS.iter().find(|(n, _)| *n == name).ok_or_else(|| LoadError::Preset(name.into()))?;
-				Self::parse(src, None)
+				Self::new(toml::from_str(src)?, None)
 			}
 			None => {
-				let path = Path::new(spec);
+				let path = Path::new(named);
 				let src = std::fs::read_to_string(path).map_err(|e| LoadError::Read(path.into(), e))?;
-				Self::parse(&src, path.parent())
+				Self::new(toml::from_str(&src)?, path.parent())
 			}
 		}
 	}
 
-	fn parse(src: &str, dir: Option<&Path>) -> Result<(Workflow, Self), LoadError> {
-		let workflow: Workflow = toml::from_str(src)?;
+	/// `dir`: where a relative library path is relative to; none: no relative path is.
+	fn new(workflow: Workflow, dir: Option<&Path>) -> Result<(Workflow, Self), LoadError> {
 		workflow.check()?;
 		let load = |named: &Named, role: Role, at: String| -> Result<Loaded1, LoadError> {
 			let hook: Box<dyn Hook> = match named {
@@ -95,7 +115,12 @@ impl Hooks {
 				Named::Dylib { lib, symbol, .. } => {
 					let lib = match (lib.is_relative(), dir) {
 						(true, Some(dir)) => dir.join(lib),
-						(true, None) => unreachable!("presets name no libraries"),
+						(true, None) => {
+							return Err(LoadError::Hook {
+								at: at.clone(),
+								why: format!("{} is relative, and a workflow outside a file has nothing to be relative to", lib.display()),
+							});
+						}
 						(false, _) => lib.clone(),
 					};
 					Box::new(dylib::Dylib::load(&lib, symbol, role).map_err(|why| LoadError::Hook { at: at.clone(), why })?)
@@ -283,7 +308,7 @@ mod tests {
 	#[test]
 	fn presets_load() {
 		for (name, _) in PRESETS {
-			Hooks::load(&format!("preset:{name}")).unwrap_or_else(|e| panic!("{name}: {e}"));
+			Hooks::load(&Spec::Named(format!("preset:{name}"))).unwrap_or_else(|e| panic!("{name}: {e}"));
 		}
 	}
 }

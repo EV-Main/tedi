@@ -442,8 +442,13 @@ fn ColumnHead(group: String) -> Element {
 fn ColumnActions(tile: Tile) -> Element {
 	let lanes = use_context::<Lanes>();
 	let group = tile.active.0.strip_prefix("col:").expect("a column dock hosts only columns").to_string();
+	let ctx = use_context::<Ctx>();
+	let logic = matches!(lanes.by(), GroupBy::State(_)).then(|| format!("logic:{}#{group}", lanes.view.read().name));
 	rsx! {
 		super::kit::Menu { glyph: Glyph::More, title: "Column menu",
+			if let Some(logic) = logic {
+				MenuItem { selected: false, glyph: Glyph::Code, label: "Logic…", onclick: move |_| ctx.open(PanelId(logic.clone())) }
+			}
 			span { class: "px-2 pt-1.5 pb-0.5 text-overline text-ink-soft", "Tint" }
 			div { class: "flex flex-wrap gap-1 px-2 pb-1",
 				for choice in std::iter::once(None).chain(Tint::iter().map(Some)) {

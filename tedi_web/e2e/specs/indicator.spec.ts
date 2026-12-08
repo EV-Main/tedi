@@ -7,6 +7,7 @@ test.describe.configure({ mode: "serial" }); // they edit the one GitHub every t
 
 const MOCK = "/tmp/tedi-e2e-specs/mock-state.json"; // stack.ts's
 const LATER = "2026-11-23T11:00:00Z"; // past the seed, before the mock's clock
+const LATEST = "2026-11-23T11:30:00Z"; // a pull asks only for what moved past what it holds
 
 const tab = (page: Page, panel: string) => page.locator(`.tl-tab[data-panel="${panel}"]`);
 const badge = (page: Page, panel: string) => tab(page, panel).locator("[data-badge]");
@@ -22,12 +23,12 @@ const github = async (page: Page, change: (state: any) => void) => {
   expect((await page.request.post("/api/refresh", { data: {} })).ok()).toBe(true);
 };
 /** A workspace of one tile: `kanban`, with each of `views` as a tab behind it. */
-const behind = async (page: Page, views: { name: string; group_by: string; logic: string }[]) => {
+const behind = async (page: Page, views: { name: string; group_by: string; logic: string }[], scope = "repo:service-arb/*,ev-estate/*") => {
   await page.goto("/");
   for (const view of views) await edit(page, { Keep: { View: { shown: ["repo", "number"], ...view } } });
   const cell = { group: { id: 0, tabs: ["view:kanban", ...views.map((v) => `view:${v.name}`)], active: 0 }, x: 0, y: 0, w: 64, h: 40, desired_w: null, desired_x: null, desired_h: null, rank: 0 };
   const layout = JSON.stringify({ version: 5, grid: { cells: [cell], floats: [], state: "Settled", next_group_id: 1 } });
-  const workspace = { tiles: { Md: layout, Xl: layout }, lens: { scope: "repo:service-arb/*,ev-estate/*", search: "is:open", sort: "importance" } };
+  const workspace = { tiles: { Md: layout, Xl: layout }, lens: { scope, search: "is:open", sort: "importance" } };
   await edit(page, { Keep: { Workspace: { name: "signals", workspace } } });
   await edit(page, { Open: "signals" });
   await page.goto("/");
@@ -35,12 +36,18 @@ const behind = async (page: Page, views: { name: string; group_by: string; logic
 };
 
 test("a view behind another tab counts what waits for review, and counts anew as a pull brings more", async ({ page }) => {
-  await behind(page, [{ name: "Reviews", group_by: "state:pull_requests", logic: 'def on_changed(ctx):\n    ctx.badge(len(ctx.cards("state:pull_requests/review")))\n' }]);
-  await expect(badge(page, "view:Reviews")).toHaveText(/^\d+$/);
-  const waiting = Number(await badge(page, "view:Reviews").textContent());
-  await github(page, (state) =>
-    state.pull_requests.push({ owner: "ev-estate", repo: "site", pr: { number: 90, title: "photos in the listing", body: "", state: "open", author: "valeratrades", assignees: [], labels: [], closes: [], updated_at: LATER, closed_at: null } }));
-  await expect(badge(page, "view:Reviews")).toHaveText(String(waiting + 1));
+  await behind(page, [{ name: "Reviews", group_by: "state:pull_requests", logic: 'def on_changed(ctx):\n    ctx.badge(len(ctx.cards("state:pull_requests/review")))\n' }], "repo:ev-estate/*"); // what a pull moves elsewhere stays out of it
+  await expect(tab(page, "view:Reviews")).toBeVisible();
+  await expect(badge(page, "view:Reviews")).toHaveCount(0);
+  const opened = (number: number, state: string, at: string) => (github: any) =>
+    github.pull_requests.push({ owner: "ev-estate", repo: "site", pr: { number, title: `photos, part ${number}`, body: "", state, author: "valeratrades", assignees: [], labels: [], closes: [], updated_at: at, closed_at: null } });
+  await github(page, opened(90, "open", LATER));
+  await expect(badge(page, "view:Reviews")).toHaveText("1");
+  await github(page, (state) => {
+    opened(91, "open", LATEST)(state);
+    opened(92, "draft", LATEST)(state);
+  });
+  await expect(badge(page, "view:Reviews")).toHaveText("2");
 });
 
 test("what was assigned to me since I last looked is counted until the view is on screen, and stays seen", async ({ page }) => {

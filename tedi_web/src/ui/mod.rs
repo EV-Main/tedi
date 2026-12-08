@@ -583,6 +583,11 @@ impl Ctx {
 				};
 			}
 			Some(("library", at)) => (Glyph::Search, "Library".to_string(), rsx! { library::LibraryPanel { at: at.to_string() } }),
+			Some(("logic", at)) => (
+				Glyph::Code,
+				format!("Logic · {}", at.replace('#', " · ")),
+				rsx! { logic::LogicPanel { key: "{at}", at: at.to_string() } },
+			),
 			Some(("sprint", at)) => match sprint_at(at) {
 				Some(link) => {
 					return DockPanel {

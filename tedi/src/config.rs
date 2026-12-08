@@ -110,9 +110,9 @@ pub struct Concierge {
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Board {
-	/// By name: `preset:<name>` (`kanban`, `pull_requests`) or a workflow file's path.
+	/// By name: `preset:<name>` (`kanban`, `pull_requests`), a workflow file's path, or the workflow written out.
 	#[serde(default)] // a board may place issues in none
-	pub workflows: BTreeMap<String, String>,
+	pub workflows: BTreeMap<String, tedi_task_operations::workflow::Spec>,
 	/// How the views show what they do: a layout's under its name (`kanban`, `repo`, …), any other beside them.
 	#[serde(default)] // a board may set none up
 	pub views: Vec<tedi_web::api::View>,

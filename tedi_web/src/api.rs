@@ -11,7 +11,7 @@ use tedi_core::{
 	board::{Answer, GroupBy, Listing, Order, Query, Scope, Shown, Slice, Sort, SortKey, Thread},
 	chain::{Orgs, Point},
 	conflict::{CommentEdit, Edited, FieldEdit},
-	workflow::{State, Trees},
+	workflow::{State, Trees, Workflow},
 };
 use tilers::core::Band;
 
@@ -913,6 +913,12 @@ pub async fn share(item: Item, bands: Vec<Band>) -> Result<ShareLink, ServerFnEr
 #[post("/api/shared", headers: HeaderMap)]
 pub async fn shared(link: ShareLink) -> Result<Shared, ServerFnError> {
 	crate::server::shared(&headers, link).await.map_err(failed)
+}
+
+/// The team's workflow `name` written out as `workflow`, as a pull request onto the team's config; its url.
+#[post("/api/propose/workflow", headers: HeaderMap)]
+pub async fn propose_workflow(name: String, workflow: Workflow, message: String) -> Result<String, ServerFnError> {
+	crate::server::propose_workflow(&headers, name, workflow, message).await.map_err(failed)
 }
 
 /// The viewer's `item` as a pull request onto the team's config; its url.

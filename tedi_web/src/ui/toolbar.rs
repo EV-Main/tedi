@@ -15,9 +15,12 @@ use crate::api::{Kept, LibraryEdit, View, ViewPart};
 /// `view` as last edited, against how it is kept; no `count`: what it shows isn't here yet.
 #[component]
 pub(super) fn ViewToolbar(view: View, defined: View, count: Option<usize>, edit: Callback<ViewPart>) -> Element {
+	let ctx = use_context::<Ctx>();
+	let logic = format!("logic:{}", defined.name);
 	rsx! {
 		div { class: "flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-card px-3 py-2",
 			Picker { glyph: Glyph::Fields, label: format!("{} fields", view.shown.len()), FieldsMenu { shown: view.shown.clone(), edit } }
+			Btn { style: Style::Ghost, glyph: Glyph::Code, title: "What this view runs on what it shows: its badges", onclick: move |_| ctx.open(tilers::dioxus::PanelId(logic.clone())), "Logic" }
 			div { class: "flex-1" }
 			span { class: "shrink-0 px-1 text-mono-s text-ink-soft", if let Some(count) = count { "{count} cards" } }
 			tilers::dioxus::LockToggle {}
