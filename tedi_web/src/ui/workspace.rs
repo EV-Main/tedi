@@ -2,7 +2,10 @@
 //! shared one shown read-only under a banner until it is forked (Flow 2).
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger};
+use ev_lib::{
+	keymap::{Binding, Chord, Node, Trigger},
+	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, use_binding},
+};
 use tilers::dioxus::{Band, PanelId};
 
 use super::{
@@ -139,7 +142,8 @@ fn keep_as(ctx: Ctx, name: String, from: (String, Whose, Workspace)) {
 	});
 }
 
-/// ⌘S, ⌘⇧C, ⌘⇧1–9.
+/// ⌘S, ⌘⇧C, ⌘⌥1–9.
+#[derive(Clone, Copy)]
 enum Shortcut {
 	Save,
 	Share,
@@ -163,43 +167,31 @@ pub(super) fn WorkspaceSelect() -> Element {
 		let (sender, keys) = futures::channel::mpsc::channel::<Shortcut>(8);
 		(std::rc::Rc::new(std::cell::RefCell::new(sender)), std::rc::Rc::new(std::cell::RefCell::new(Some(keys))))
 	});
-	let listener = use_hook(move || {
-		use wasm_bindgen::{JsCast as _, closure::Closure};
+	let chord = |key: &'static str, alt: bool| Trigger {
+		other: Chord { key, ctrl: true, alt, meta: false },
+		mac: Chord { key, ctrl: false, alt, meta: true },
+	};
+	let shortcut = move |on: Trigger, id: String, label: String, key: Shortcut| {
 		let sender = sender.clone();
-		let listener = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
-			if !(e.meta_key() || e.ctrl_key()) {
-				return;
-			}
-			let typing = e
-				.target()
-				.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-				.is_some_and(|t| matches!(t.tag_name().as_str(), "INPUT" | "TEXTAREA"));
-			let code = e.code();
-			let shortcut = match (e.shift_key(), code.as_str()) {
-				(false, "KeyS") => Shortcut::Save,
-				(true, "KeyC") if !typing => Shortcut::Share,
-				(true, digit) => match digit.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok()).filter(|d| (1..=9).contains(d)) {
-					Some(at) => Shortcut::Recent(at),
-					None => return,
+		use_binding(
+			move || Binding {
+				on,
+				node: Node::Run {
+					id: id.clone(),
+					command: Leaf::new(label.clone(), {
+						let sender = sender.clone();
+						move || _ = sender.borrow_mut().try_send(key) // full only with 8 shortcuts still unhandled: this one is dropped
+					}),
 				},
-				_ => return,
-			};
-			e.prevent_default();
-			_ = sender.borrow_mut().try_send(shortcut); // full only with 8 shortcuts still unhandled: this one is dropped
-		});
-		web_sys::window()
-			.expect("a browser window")
-			.add_event_listener_with_callback("keydown", listener.as_ref().unchecked_ref())
-			.expect("a window takes listeners");
-		std::rc::Rc::new(listener)
-	});
-	use_drop(move || {
-		use wasm_bindgen::JsCast as _;
-		web_sys::window()
-			.expect("a browser window")
-			.remove_event_listener_with_callback("keydown", listener.as_ref().as_ref().unchecked_ref())
-			.expect("a window drops listeners");
-	});
+			},
+			true,
+		)
+	};
+	shortcut(chord("s", false), "workspace-save".into(), "Save the workspace".into(), Shortcut::Save);
+	shortcut(chord("C", false), "workspace-share".into(), "Copy its share link".into(), Shortcut::Share);
+	for (at, digit) in (1..).zip(["1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
+		shortcut(chord(digit, true), format!("workspace-recent-{at}"), format!("Open recent workspace {at}"), Shortcut::Recent(at));
+	}
 	use_future(move || {
 		let keys = keys.borrow_mut().take();
 		async move {
@@ -374,7 +366,7 @@ pub(super) fn WorkspaceSelect() -> Element {
 									selected: at.as_ref().is_some_and(|(n, ..)| n == name),
 									glyph: Glyph::Workspace,
 									label: if team.contains_key(name) { format!("{name} · team") } else { name.clone() },
-									meta: format!("⌘⇧{}", i + 1),
+									meta: format!("⌘⌥{}", i + 1),
 									onclick: { let name = name.clone(); move |_| { close(); ctx.go(ctx.at_workspace(&name)); } },
 								}
 							}

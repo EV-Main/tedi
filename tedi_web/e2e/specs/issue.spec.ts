@@ -21,13 +21,25 @@ test("a comment is formatted by keys and the toolbar, previewed, and closes the 
   await expect(field).toHaveValue("**loud**");
   await composer.getByRole("button", { name: "Bold (Ctrl+B)" }).click();
   await expect(field).toHaveValue("loud");
-  await composer.getByRole("button", { name: "Unordered list (Ctrl+Shift+8)" }).click();
+  await composer.getByRole("button", { name: "Unordered list (Ctrl+*)" }).click();
   await expect(field).toHaveValue("- loud");
   await field.press("ControlOrMeta+Shift+p");
   await expect(composer.locator(".md li")).toHaveText("loud");
   await composer.getByRole("button", { name: "Write" }).click();
   await expect(field).toBeFocused();
   await expect(composer.getByRole("button", { name: "Close with comment" })).toBeVisible();});
+
+test("a format key is the one the layout sends, wherever it sits on the board", async ({ page }) => {
+  const field = (await open(page, "isolate alerting mechanics")).locator("[data-composer] textarea");
+  await field.fill("loud");
+  await field.selectText();
+  await field.dispatchEvent("keydown", { key: "b", code: "KeyN", ctrlKey: true });
+  await expect(field).toHaveValue("**loud**");
+  await field.fill("loud");
+  await field.selectText();
+  await field.dispatchEvent("keydown", { key: ">", code: "IntlBackslash", ctrlKey: true, shiftKey: true });
+  await expect(field).toHaveValue("> loud");
+});
 
 test("b b marks it blocked by an issue picked, and the other end shows it blocking", async ({ page }) => {
   const panel = await open(page, "isolate alerting mechanics");

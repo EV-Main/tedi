@@ -44,11 +44,11 @@ impl Format {
 			Format::Heading => "Heading",
 			Format::Bold => "Bold (Ctrl+B)",
 			Format::Italic => "Italic (Ctrl+I)",
-			Format::Quote => "Quote (Ctrl+Shift+.)",
+			Format::Quote => "Quote (Ctrl+>)",
 			Format::Code => "Code (Ctrl+E)",
 			Format::Link => "Link (Ctrl+K)",
-			Format::Bullets => "Unordered list (Ctrl+Shift+8)",
-			Format::Numbers => "Ordered list (Ctrl+Shift+7)",
+			Format::Bullets => "Unordered list (Ctrl+*)",
+			Format::Numbers => "Ordered list (Ctrl+&)",
 			Format::Tasks => "Task list",
 		}
 	}
@@ -209,17 +209,18 @@ pub(super) fn Draft(text: String, #[props(default)] placeholder: String, oninput
 				}
 			},
 			onkeydown: move |e: KeyboardEvent| {
-				let (cmd, shift) = (e.modifiers().ctrl() || e.modifiers().meta(), e.modifiers().shift());
+				let cmd = e.modifiers().ctrl() || e.modifiers().meta();
 				let format = |f: Format| (!preview()).then_some(f);
-				let format = match (cmd, shift, e.code()) {
-					(true, false, Code::KeyB) => format(Format::Bold),
-					(true, false, Code::KeyI) => format(Format::Italic),
-					(true, false, Code::KeyE) => format(Format::Code),
-					(true, false, Code::KeyK) => format(Format::Link),
-					(true, true, Code::Digit7) => format(Format::Numbers),
-					(true, true, Code::Digit8) => format(Format::Bullets),
-					(true, true, Code::Period) => format(Format::Quote),
-					(true, true, Code::KeyP) => {
+				let key = ev_lib::keymap::KeyInput::from(&e.as_web_event()).normalized();
+				let format = match (cmd, key.as_deref()) {
+					(true, Some("b")) => format(Format::Bold),
+					(true, Some("i")) => format(Format::Italic),
+					(true, Some("e")) => format(Format::Code),
+					(true, Some("k")) => format(Format::Link),
+					(true, Some("&")) => format(Format::Numbers),
+					(true, Some("*")) => format(Format::Bullets),
+					(true, Some(">")) => format(Format::Quote),
+					(true, Some("P")) => {
 						e.prevent_default();
 						mine(&e);
 						return toggle();
