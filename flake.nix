@@ -160,7 +160,6 @@
               secretEnv = {
                 GITHUB_APP_ID = "required";
                 GITHUB_APP_PRIVATE_KEY = "required";
-                GITHUB_APP_CLIENT_ID = "required";
                 GITHUB_APP_CLIENT_SECRET = "required";
                 ACCOUNTS_SEAL_KEY = "required"; # 32 random bytes, base64: `head -c32 /dev/urandom | base64`
                 GITHUB_WEBHOOK_SECRET = "optional";
@@ -183,7 +182,7 @@
                   github_webhook_secret.file = "/secrets/GITHUB_WEBHOOK_SECRET";
                   # people sign in with GitHub through the App's OAuth client; their grants are sealed on the volume
                   github_app_client = {
-                    id.file = "/secrets/GITHUB_APP_CLIENT_ID";
+                    id.env = "GITHUB_APP_CLIENT_ID"; # not secret: set by devops beside the App's other settings
                     secret.file = "/secrets/GITHUB_APP_CLIENT_SECRET";
                   };
                 };
