@@ -2980,7 +2980,7 @@ dependencies = [
  "base64 0.22.1",
  "cookie",
  "dioxus",
- "ev_lib_classes 0.20.1",
+ "ev_lib_classes",
  "form_urlencoded",
  "jsonwebtoken 10.4.0",
  "reqwest 0.13.5",
@@ -2997,16 +2997,6 @@ dependencies = [
  "tracing",
  "uuid",
  "web-sys",
-]
-
-[[package]]
-name = "ev_lib_classes"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa7774a212ddeff688b7928c807ad857416135d27c7b3861d2d68d66328453a5"
-dependencies = [
- "strum",
- "tailwind_fuse",
 ]
 
 [[package]]
@@ -8683,7 +8673,7 @@ dependencies = [
  "dioxus-fullstack",
  "dioxus-server",
  "ev_lib",
- "ev_lib_classes 0.20.0",
+ "ev_lib_classes",
  "futures",
  "getrandom 0.4.4",
  "gloo-timers 0.4.1",
