@@ -353,12 +353,13 @@ impl TestContext {
 		self.xdg.write_cache("sprints_selection.json", &serde_json::json!({ "paths": paths, "sprint": url }).to_string());
 	}
 
-	/// GitHub knows `tokens`: each `(token, login, repos it sees)`, in the place of those it knew. Seed issues first.
+	/// GitHub knows `tokens`: each `(token, login, repos it sees)`, in the place of those it knew, each signing in with its token.
+	/// Seed issues first.
 	pub fn remote_tokens(&self, tokens: &[(&str, &str, &[&str])]) {
 		let mut state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&self.mock_state_path).unwrap()).unwrap();
 		state["tokens"] = tokens
 			.iter()
-			.map(|(token, login, repos)| (token.to_string(), serde_json::json!({ "login": login, "repos": repos })))
+			.map(|(token, login, repos)| (token.to_string(), serde_json::json!({ "id": github_id(login), "login": login, "repos": repos })))
 			.collect::<serde_json::Map<_, _>>()
 			.into();
 		std::fs::write(&self.mock_state_path, state.to_string()).unwrap();
@@ -1183,6 +1184,17 @@ pub fn issue_tree(ctx: &TestContext) -> String {
 		.collect();
 	tree.sort();
 	tree.join("\n")
+}
+
+/// The GitHub id of one of the suites' people: what a board keys their account and library by.
+pub fn github_id(login: &str) -> u64 {
+	match login {
+		"alice" => 1,
+		"bob" => 2,
+		"carol" => 3,
+		"mock_user" => 4,
+		other => panic!("{other} is none of the suites' people"),
+	}
 }
 
 /// What target the OpenBuilder opens.

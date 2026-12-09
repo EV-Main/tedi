@@ -1023,7 +1023,6 @@ fn workspace_named(setup: &Option<Setup>, library: &Option<Library>, unsaved: &[
 
 #[derive(Clone, Debug, PartialEq)]
 enum Modal {
-	Account,
 	Scope(Editing),
 	/// The stored issues the board couldn't read, and why.
 	Unreadable,
@@ -1694,7 +1693,6 @@ fn Modals() -> Element {
 		div { class: "relative z-[100]",
 			match modal {
 				None => rsx! {},
-				Some(Modal::Account) => rsx! { account::AccountPanel {} },
 				Some(Modal::Scope(editing)) => rsx! { scope::ScopeEditor { key: "{editing:?}", editing, on_done: move |()| close(false) } },
 				Some(Modal::Propose(item)) => rsx! { library::Propose { key: "{item:?}", item } },
 				Some(Modal::Help) => rsx! {

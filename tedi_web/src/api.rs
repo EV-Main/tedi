@@ -781,22 +781,14 @@ pub enum LibraryEdit {
 	},
 }
 
-/// A viewer's GitHub, as the connection their gate's account holds of it, and what of it is stored here.
+/// The viewer's account: who signed in and their GitHub, and what of it is stored here.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Account {
-	/// Whom the connection signs as; none: it can't be acted with.
-	pub login: Option<String>,
-	/// Why it can't, when it can't.
-	pub unusable: Option<String>,
-	/// Where the connection is managed: added, its repositories chosen, removed.
-	pub manage: Option<String>,
-	/// Where the viewer lets this board use their connection, before which it reaches nothing; it wants
-	/// `&return_to=<absolute URL>` appended.
-	pub consent: Option<String>,
+	pub view: ev_lib::accounts::AccountView,
 	pub scopes: Vec<Stored>,
 }
 
-/// An owner the connection reaches, stored here as far as it sees it.
+/// An owner their GitHub reaches, stored here as far as it sees it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Stored {
 	pub scope: String,
@@ -848,14 +840,14 @@ pub async fn view(query: String, group: GroupBy) -> Result<Listing, ServerFnErro
 /// Pulls every watched repo and the viewer's own from GitHub; the board reloads on the tick its end fires.
 #[post("/api/refresh", headers: HeaderMap)]
 pub async fn refresh() -> Result<(), ServerFnError> {
-	crate::server::refresh(&headers).map_err(failed)
+	crate::server::refresh(&headers).await.map_err(failed)
 }
 
 /// Fires whenever the store may have changed (an edit, a webhook's pull, the periodic pull, a refresh), and
 /// whenever another changes what of the libraries the viewer sees.
 #[get("/api/changes", headers: HeaderMap)]
 pub async fn changes() -> Result<ServerEvents<Tick>, ServerFnError> {
-	crate::server::changes(&headers).map_err(failed)
+	crate::server::changes(&headers).await.map_err(failed)
 }
 
 #[post("/api/edit", headers: HeaderMap)]

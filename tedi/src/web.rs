@@ -18,10 +18,15 @@ pub struct WebArgs {
 	/// ungated the config's `watch`.
 	#[arg(long)]
 	pull_every: Option<jiff::Span>,
-	/// The header a gate in front of this board names the signed-in user in (`X-Auth-User`): each sees what their GitHub
-	/// connection reaches and keeps their own library. Without it the board is ungated, the instance's GitHub user's.
-	#[arg(long)]
-	viewer_header: Option<String>,
+	/// Where this board is served, with the path it is under (`https://evinvest.ltd/team/tasks`): each viewer signs in with
+	/// GitHub there, sees what the grant they give its App reaches and keeps their own library. Without it the board is
+	/// ungated, the instance's GitHub user's.
+	#[arg(long, requires = "seal_key")]
+	origin: Option<String>,
+	/// A file of 32 random bytes, base64 (`head -c32 /dev/urandom | base64`), sealing each viewer's GitHub tokens at rest.
+	/// Lost or changed, everyone signs in anew.
+	#[arg(long, requires = "origin")]
+	seal_key: Option<PathBuf>,
 }
 
 pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode, mock: bool) -> Result<()> {
@@ -33,30 +38,17 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 		Some(every) => Some(every.to_duration(jiff::SpanRelativeTo::days_are_24_hours())?.unsigned_abs()),
 		None => None,
 	};
-	let viewer = match (args.viewer_header, mock) {
-		(Some(_), _) if config.watch.is_some() => bail!("a gated board shows each viewer what their own GitHub connection reaches: it pulls no `watch`"),
-		(Some(name), true) => tedi_web::Viewer::Header {
-			name,
-			connections: tedi_web::Connections::Mock(
-				std::env::var(concat!("tedi", "_MOCK_CONNECTIONS"))
-					.map_err(|_| color_eyre::eyre::eyre!("a gated mock reads viewers' connections from `tedi_MOCK_CONNECTIONS`"))?
-					.into(),
-			),
+	let viewer = match (args.origin, args.seal_key) {
+		(Some(_), _) if config.watch.is_some() => bail!("a board people sign in to shows each what their own GitHub reaches: it pulls no `watch`"),
+		(Some(origin), Some(seal)) => tedi_web::Viewer::GitHub {
+			origin,
+			seal,
+			app: match (mock, config.github_app_client) {
+				(true, _) => tedi_web::SignIn::StandIn,
+				(false, Some(crate::config::AppClient { id, secret })) => tedi_web::SignIn::App(ev_lib::accounts_server::Client { id, secret }),
+				(false, None) => bail!("people sign in to this board through its GitHub App's OAuth client, and no `github_app_client` names it"),
+			},
 		},
-		(Some(name), false) => {
-			let crate::config::Concierge {
-				endpoint,
-				client_id,
-				client_secret,
-				account_page,
-			} = config
-				.concierge
-				.ok_or_else(|| color_eyre::eyre::eyre!("a gated board acts through each viewer's GitHub connection, and no `concierge` holds them"))?;
-			tedi_web::Viewer::Header {
-				name,
-				connections: tedi_web::Connections::concierge(endpoint, client_id, client_secret, account_page)?,
-			}
-		}
 		(None, _) => tedi_web::Viewer::Operator {
 			watch: match (config.watch, pull_every, &config.github_webhook_secret) {
 				(Some(watch), ..) => watch,
@@ -65,6 +57,7 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 				(None, None, None) => Vec::new(),
 			},
 		},
+		(Some(_), None) => unreachable!("clap requires the seal key with an origin"),
 	};
 	tedi_web::serve(tedi_web::Settings {
 		addr: args.addr,

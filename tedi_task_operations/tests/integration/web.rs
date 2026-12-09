@@ -2,10 +2,11 @@
 //! our secret), each viewer's library is their own, and the board wears its labels' colours.
 
 use std::{
+	collections::BTreeMap,
 	io::{Read as _, Write as _},
 	net::TcpStream,
-	path::PathBuf,
 	process::{Child, Command, Stdio},
+	sync::Mutex,
 	time::{Duration, Instant},
 };
 
@@ -22,6 +23,10 @@ pub(crate) const BOARD: &str =
 /// The team's config at `o/config`, as it stands after each commit.
 const CONFIG_REPO: &str = "o/config";
 
+/// Signs people in with GitHub at the board's own origin; `serve` fills it in.
+pub(crate) const GATED: &[&str] = &["--origin", ORIGIN];
+
+const ORIGIN: &str = "{origin}";
 pub(crate) fn deliver(port: u16, repo: &str) -> u16 {
 	let body = format!(r#"{{"repository":{{"full_name":"{repo}"}}}}"#);
 	let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
@@ -39,18 +44,117 @@ pub(crate) fn deliver(port: u16, repo: &str) -> u16 {
 	response.split(' ').nth(1).expect("an HTTP status line").parse().unwrap()
 }
 
-/// Each viewer's GitHub connection, as the gate's accounts hold them: `{ viewer: { login, token } }`.
-pub(crate) fn connections_file(ctx: &TestContext) -> PathBuf {
-	ctx.xdg.inner.root.join("connections.json")
+/// A viewer's library, kept under their GitHub id.
+pub(crate) fn viewer_file(login: &str) -> String {
+	format!("{}.json", crate::common::github_id(login))
 }
 
-/// `(viewer, login, token)`: who is connected now, and as whom; anyone else is not.
-pub(crate) fn connect(ctx: &TestContext, connected: &[(&str, &str, &str)]) {
-	let held: serde_json::Map<String, serde_json::Value> = connected
+/// One HTTP exchange: its status, its headers (names lowercased) and its body.
+fn exchange(port: u16, method: &str, target: &str, headers: &str) -> (u16, Vec<(String, String)>, String) {
+	let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+	write!(
+		stream,
+		"{method} {target} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+	)
+	.unwrap();
+	let mut response = String::new();
+	stream.read_to_string(&mut response).unwrap();
+	let (head, body) = response.split_once("\r\n\r\n").expect("headers end");
+	let mut lines = head.lines();
+	let status = lines.next().unwrap().split(' ').nth(1).expect("an HTTP status line").parse().unwrap();
+	let headers = lines.filter_map(|l| l.split_once(": ")).map(|(k, v)| (k.to_lowercase(), v.to_owned())).collect();
+	(status, headers, body.to_owned())
+}
+
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> &'a str {
+	headers
 		.iter()
-		.map(|(viewer, login, token)| (viewer.to_string(), serde_json::json!({ "login": login, "token": token })))
-		.collect();
-	std::fs::write(connections_file(ctx), serde_json::Value::from(held).to_string()).unwrap();
+		.find(|(k, _)| k == name)
+		.map(|(_, v)| v.as_str())
+		.unwrap_or_else(|| panic!("no {name} in {headers:?}"))
+}
+
+/// The cookie a response sets under `name`.
+fn set_cookie(headers: &[(String, String)], name: &str) -> String {
+	headers
+		.iter()
+		.filter(|(k, _)| k == "set-cookie")
+		.filter_map(|(_, v)| v.split(';').next()?.strip_prefix(&format!("{name}=")))
+		.find(|v| !v.is_empty())
+		.unwrap_or_else(|| panic!("no {name} set in {headers:?}"))
+		.to_owned()
+}
+
+/// The path of a URL on this computer.
+fn local(url: &str) -> &str {
+	let rest = url.strip_prefix("http://").expect("served over http");
+	&rest[rest.find('/').expect("a path")..]
+}
+
+/// `login` signs in with the board's stand-in GitHub, as a browser would: the session cookie it ends with.
+pub(crate) fn sign_in(port: u16, login: &str) -> String {
+	assert_eq!(
+		exchange(port, "POST", &format!("/github/stand-in/next/{}", crate::common::github_id(login)), "").0,
+		204,
+		"{login} is one of the mock's people"
+	);
+	let (status, out, _) = exchange(port, "GET", "/auth/login/github", "");
+	assert_eq!(status, 303);
+	let tx = set_cookie(&out, "tedi_oauth_tx");
+	let (_, at_github, _) = exchange(port, "GET", local(header(&out, "location")), "");
+	let (status, landed, _) = exchange(port, "GET", local(header(&at_github, "location")), &format!("Cookie: tedi_oauth_tx={tx}\r\n"));
+	assert_eq!(status, 200, "{landed:?}");
+	set_cookie(&landed, "tedi_session")
+}
+
+/// Sessions by the port of the board that opened them, and who: a board served anew on a port forgets them.
+static SESSIONS: Mutex<BTreeMap<(u16, String), String>> = Mutex::new(BTreeMap::new());
+
+/// `login`'s session on the board at `port`, signed in once.
+fn session(port: u16, login: &str) -> String {
+	let key = (port, login.to_owned());
+	if let Some(held) = SESSIONS.lock().unwrap().get(&key) {
+		return held.clone();
+	}
+	let held = sign_in(port, login);
+	SESSIONS.lock().unwrap().insert(key, held.clone());
+	held
+}
+
+/// `login`'s browser at a command-line tool's sign-in page `page`: its button pressed, and back to the tool's loopback.
+pub(crate) fn confirm_tool(port: u16, login: &str, page: &str) {
+	let cookie = format!("Cookie: tedi_session={}\r\n", session(port, login));
+	assert_eq!(exchange(port, "GET", local(page), &cookie).0, 200, "the page asks to confirm");
+	let query = page.split_once('?').expect("the tool's ask").1;
+	// the form posts what the page was asked, encoded as a query already is
+	let form = query.split('&').filter(|pair| !pair.starts_with("code_challenge_method=")).collect::<Vec<_>>().join("&");
+	let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+	write!(
+		stream,
+		"POST /auth/cli HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n{cookie}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form}",
+		form.len()
+	)
+	.unwrap();
+	let mut response = String::new();
+	stream.read_to_string(&mut response).unwrap();
+	let back = response
+		.lines()
+		.find_map(|l| l.strip_prefix("location: ").or_else(|| l.strip_prefix("Location: ")))
+		.unwrap_or_else(|| panic!("{response}"));
+	let loopback = back.strip_prefix("http://").unwrap();
+	let (addr, path) = loopback.split_at(loopback.find('/').unwrap());
+	let mut tool = TcpStream::connect(addr).unwrap();
+	write!(tool, "GET {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n").unwrap();
+	let mut said = String::new();
+	tool.read_to_string(&mut said).unwrap();
+	assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+}
+
+/// Ends `login`'s session, as its menu's "Sign out" does.
+pub(crate) fn sign_out(port: u16, login: &str) {
+	let held = session(port, login);
+	assert_eq!(exchange(port, "POST", "/auth/logout", &format!("Cookie: tedi_session={held}\r\n")).0, 204);
+	SESSIONS.lock().unwrap().remove(&(port, login.to_owned()));
 }
 
 pub(crate) struct Server(Child);
@@ -65,15 +169,35 @@ impl Drop for Server {
 pub(crate) fn serve(ctx: &TestContext, config: &str, args: &[&str]) -> (Server, u16) {
 	std::fs::write(ctx.xdg.inner.root.join("config/tedi.toml"), config).unwrap();
 	let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+	SESSIONS.lock().unwrap().retain(|(at, _), _| *at != port);
+	if !ctx.mock_state_path.exists() {
+		std::fs::write(&ctx.mock_state_path, "{}").unwrap(); // GitHub holds nothing yet
+	}
+	let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&ctx.mock_state_path).unwrap()).unwrap();
+	if state.get("tokens").is_none() {
+		// everyone the suites sign in is someone GitHub knows, seeing nothing of their own
+		ctx.remote_tokens(&[("t-alice", "alice", &[]), ("t-bob", "bob", &[]), ("t-carol", "carol", &[])]);
+	}
 	let mut cmd = Command::new(get_binary_path());
-	cmd.args(["--mock", "web", "--addr", &format!("127.0.0.1:{port}")]).args(args);
+	cmd.args(["--mock", "web", "--addr", &format!("127.0.0.1:{port}")]);
+	for arg in args {
+		match *arg {
+			ORIGIN => {
+				let seal = ctx.xdg.inner.root.join("seal.key");
+				std::fs::write(&seal, "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap(); // 32 bytes of 7
+				cmd.args([format!("http://127.0.0.1:{port}"), "--seal-key".into(), seal.display().to_string()]);
+			}
+			arg => {
+				cmd.arg(arg);
+			}
+		}
+	}
 	cmd.envs(BINARY_ENV);
 	cmd.env(concat!("tedi", "_GITHUB_TOKEN"), "test_token");
 	for (key, value) in ctx.xdg.env_vars() {
 		cmd.env(key, value);
 	}
 	cmd.env(concat!("tedi", "_MOCK_STATE"), &ctx.mock_state_path);
-	cmd.env(concat!("tedi", "_MOCK_CONNECTIONS"), connections_file(ctx));
 	cmd.env(crate::common::ENV_MOCK_CALL_LOG, ctx.call_log_path());
 	let mut server = Server(cmd.stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap());
 	let up = Instant::now();
@@ -160,10 +284,10 @@ fn a_delivery_for_a_repo_outside_watch_is_not_pulled() {
 	assert!(!ctx.github_calls().iter().any(|c| c.contains("stranger")), "{:?}", ctx.github_calls());
 }
 
-/// `(status, body)` of one request; `user` rides in `X-Auth-User`.
+/// `(status, body)` of one request; `user`'s session rides in its cookie, signed in on first use.
 pub(crate) fn call(port: u16, method: &str, path: &str, user: Option<&str>, body: Option<serde_json::Value>) -> (u16, String) {
 	let body = body.map(|b| b.to_string()).unwrap_or_default();
-	let user = user.map(|u| format!("X-Auth-User: {u}\r\n")).unwrap_or_default();
+	let user = user.map(|u| format!("Cookie: tedi_session={}\r\n", session(port, u))).unwrap_or_default();
 	let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
 	write!(
 		stream,
@@ -222,7 +346,7 @@ fn boxed(view: &str, part: serde_json::Value) -> serde_json::Value {
 #[test]
 fn a_viewer_who_never_opened_the_board_has_ws_1_selected_and_empty() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let fresh = library(port, Some("alice"));
 	assert_eq!(fresh["workspace"], "ws 1");
 	assert_eq!(fresh["workspaces"], serde_json::json!({ "ws 1": { "tiles": {}, "lens": lens("", "", "rank") } }));
@@ -245,7 +369,7 @@ fn a_viewer_who_never_opened_the_board_has_ws_1_selected_and_empty() {
 #[test]
 fn behind_a_gate_each_viewer_keeps_their_own_library() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 
 	let (status, body) = edit(port, Some("alice"), keep_workspace("focus", "Xl", "{}"));
 	assert_eq!(status, 200, "{body}");
@@ -258,8 +382,6 @@ fn behind_a_gate_each_viewer_keeps_their_own_library() {
 		"a request the gate let in signed out keeps nothing"
 	);
 	assert_ne!(edit(port, None, keep_workspace("focus", "Xl", "{}")).0, 200, "nor can it");
-	let (status, _) = call(port, "GET", "/api/library", Some("../alice"), None);
-	assert_ne!(status, 200, "a viewer that isn't a plain name");
 }
 
 #[test]
@@ -269,15 +391,15 @@ fn ungated_the_library_is_the_instances_github_user() {
 	let (status, body) = edit(port, None, keep_workspace("focus", "Xl", "{}"));
 	assert_eq!(status, 200, "{body}");
 	assert_eq!(library(port, None)["workspaces"]["focus"]["tiles"]["Xl"], "{}");
-	let (status, _) = call(port, "GET", "/api/library", Some("alice"), None);
-	assert_eq!(status, 200, "ungated, a header names nobody");
-	assert_eq!(library(port, Some("alice"))["workspaces"]["focus"]["tiles"]["Xl"], "{}");
+	let (status, _, body) = exchange(port, "GET", "/api/library", "Cookie: tedi_session=whoever\r\n");
+	assert_eq!(status, 200, "ungated, a session names nobody");
+	assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["workspaces"]["focus"]["tiles"]["Xl"], "{}");
 }
 
 #[test]
 fn a_library_keeps_each_band_and_its_names_straight() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	assert_eq!(edit(port, me, keep_workspace("focus", "Xl", "wide")).0, 200);
 	assert_eq!(edit(port, me, tiled("focus", "Sm", "narrow")).0, 200);
@@ -311,7 +433,7 @@ fn a_library_keeps_each_band_and_its_names_straight() {
 #[test]
 fn lens_parts_edited_from_two_tabs_both_stand() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	assert_eq!(edit(port, me, lensed("ws 1", "Scope", "repo:o/*")).0, 200);
 	assert_eq!(edit(port, me, lensed("ws 1", "Search", "is:open crash")).0, 200);
@@ -329,7 +451,7 @@ fn lens_parts_edited_from_two_tabs_both_stand() {
 #[test]
 fn what_a_page_leaves_is_applied_in_order_whatever_of_it_no_longer_does() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	let edits = [
 		lensed("ws 1", "Search", "is:open"),
@@ -353,7 +475,7 @@ fn what_a_page_leaves_is_applied_in_order_whatever_of_it_no_longer_does() {
 #[test]
 fn an_edit_naming_one_workspace_leaves_the_other_alone() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	assert_eq!(edit(port, me, keep_workspace("focus", "Xl", "focus")).0, 200);
 	for selected in ["focus", "ws 1"] {
@@ -374,7 +496,7 @@ fn an_edit_naming_one_workspace_leaves_the_other_alone() {
 fn a_team_workspace_edited_is_a_draft_the_teams_untouched() {
 	let ctx = TestContext::build();
 	let board = format!("{BOARD}\n[board.workspaces.Desk]\ntiles = {{ Xl = \"theirs\" }}\nlens = {{ scope = \"repo:o/*\", search = \"\", sort = \"rank\" }}\n");
-	let (_server, port) = serve(&ctx, &board, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, &board, GATED);
 	let me = Some("alice");
 	assert_eq!(edit(port, me, serde_json::json!({ "Open": "Desk" })).0, 200);
 	assert_eq!(edit(port, me, lensed("Desk", "Search", "is:open")).0, 200);
@@ -404,7 +526,7 @@ fn a_team_workspace_edited_is_a_draft_the_teams_untouched() {
 #[test]
 fn a_scope_edited_after_being_applied_changes_no_workspace() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	let keep = |scope: serde_json::Value| edit(port, me, serde_json::json!({ "Keep": { "Scope": { "name": "mine", "scope": scope } } })).0;
 	assert_eq!(keep(serde_json::json!({ "repos": ["o/core"], "terms": "assignee:@me" })), 200);
@@ -430,7 +552,7 @@ fn id(of: &serde_json::Value, item: serde_json::Value) -> String {
 #[test]
 fn an_object_keeps_its_id_through_a_rename() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	let kept = |name: &str| keep_view(view(name, &[]));
 	assert_eq!(edit(port, me, kept("first")).0, 200);
@@ -453,10 +575,10 @@ fn an_object_keeps_its_id_through_a_rename() {
 #[test]
 fn a_library_kept_before_ids_is_given_lasting_ones() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	assert_eq!(edit(port, me, keep_workspace("focus", "Xl", "{}")).0, 200);
-	let file = ctx.xdg.inner.root.join("data/tedi/web/alice.json");
+	let file = ctx.xdg.inner.root.join("data/tedi/web").join(viewer_file("alice"));
 	let mut old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
 	old.as_object_mut().unwrap().remove("ids");
 	std::fs::write(&file, old.to_string()).unwrap();
@@ -477,7 +599,7 @@ fn every_layout_is_a_view_of_the_team_under_its_own_name() {
 	let ctx = TestContext::build();
 	let board = format!("{BOARD}\n[[board.views]]\nname = \"repo\"\ngroup_by = \"repo\"\nshown = [\"number\"]\n")
 		.replace("views = [{ name = \"Triage\", group_by = \"state:kanban\", shown = [] }]", "");
-	let (_server, port) = serve(&ctx, &board, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, &board, GATED);
 	let me = Some("alice");
 	let layout = |name: &str, group_by: &str| serde_json::json!({ "name": name, "group_by": group_by, "shown": [] });
 	let mut repo = layout("repo", "repo");
@@ -513,7 +635,7 @@ fn every_layout_is_a_view_of_the_team_under_its_own_name() {
 #[test]
 fn a_views_boxes_are_drafted_a_part_at_a_time_and_kept_with_it() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	let arranged = |view: &str, band: &str, layout: &str| boxed(view, serde_json::json!({ "Arrangement": { "band": band, "layout": layout } }));
 	assert_eq!(edit(port, me, arranged("Triage", "Xl", "tabbed")).0, 200);
@@ -661,9 +783,9 @@ fn a_fork_counts_what_each_side_changed_since() {
 	let ctx = TestContext::build();
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "bob", &team_file(&["done"]));
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "carol", &team_file(&["done", "wont_do"]));
-	let gate = ["--viewer-header", "X-Auth-User"];
+	let gate = GATED;
 	let running = sourced(&["done", "wont_do"]);
-	let (server, port) = serve(&ctx, &running, &gate);
+	let (server, port) = serve(&ctx, &running, gate);
 	let me = Some("alice");
 	let triage = serde_json::json!({ "View": "Triage" });
 	let mine = serde_json::json!({ "View": "Triage (mine)" });
@@ -679,7 +801,7 @@ fn a_fork_counts_what_each_side_changed_since() {
 	assert_eq!(team["version"], 2);
 	assert_eq!(team["history"].as_array().unwrap().iter().map(|v| v["author"].clone()).collect::<Vec<_>>(), ["bob", "carol"]);
 	assert_eq!(team["history"][1]["changes"], serde_json::json!([{ "sign": "Added", "text": "wont_do red" }]));
-	assert_eq!(team["forks"], serde_json::json!([{ "viewer": "alice", "name": "Triage (mine)", "ahead": 0, "behind": 0 }]));
+	assert_eq!(team["forks"], serde_json::json!([{ "viewer": "1", "name": "Triage (mine)", "ahead": 0, "behind": 0 }]));
 
 	let narrowed = view("Triage (mine)", &["done"]);
 	assert_eq!(edit(port, me, keep_view(narrowed.clone())).0, 200);
@@ -688,9 +810,9 @@ fn a_fork_counts_what_each_side_changed_since() {
 
 	drop(server);
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "bob", &team_file(&["backlog"]));
-	let (_server, port) = serve(&ctx, &running, &gate);
+	let (_server, port) = serve(&ctx, &running, gate);
 	let catalog = catalog(port, "alice");
-	assert_eq!(entry(&catalog, serde_json::json!({ "Viewer": "alice" }), mine.clone())["behind"], 1);
+	assert_eq!(entry(&catalog, serde_json::json!({ "Viewer": "1" }), mine.clone())["behind"], 1);
 	assert_eq!(entry(&catalog, serde_json::json!("Team"), triage)["history"].as_array().unwrap().len(), 3);
 	assert_ne!(edit(port, me, serde_json::json!({ "Pull": mine })).0, 200, "pulling would drop the save it is ahead by");
 }
@@ -706,7 +828,7 @@ fn a_past_commit_with_what_a_view_no_longer_holds_still_reads_as_a_version() {
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "bob", &past("is:open"));
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "carol", &past("is:open t:bug"));
 	ctx.remote_file_commit(CONFIG_REPO, "board.toml", "bob", &team_file(&["done"]));
-	let (_server, port) = serve(&ctx, &sourced(&["done"]), &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, &sourced(&["done"]), GATED);
 	let catalog = catalog(port, "alice");
 	let triage = entry(&catalog, serde_json::json!("Team"), serde_json::json!({ "View": "Triage" }));
 	assert_eq!(
@@ -734,13 +856,13 @@ fn joined(port: u16, user: Option<&str>) -> serde_json::Value {
 #[test]
 fn a_shared_workspace_is_one_its_writers_edit_and_its_readers_watch() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let (alice, bob, carol) = (Some("alice"), Some("bob"), Some("carol"));
 	let desk = r#"{"version":2,"grid":{"cells":[{"group":{"id":0,"tabs":["view:Mine"],"active":0},"x":0,"y":0,"w":48,"h":24,"desired_w":null,"desired_x":null,"desired_h":null,"rank":0}],"state":"Settled","next_group_id":1}}"#;
 	let mine = view("Mine", &["done"]);
 	assert_eq!(edit(port, alice, keep_view(mine.clone())).0, 200);
 	assert_eq!(edit(port, alice, keep_workspace("desk", "Xl", desk)).0, 200);
-	let at = format!("alice/{}", id(&library(port, alice), serde_json::json!({ "Workspace": "desk" })));
+	let at = format!("1/{}", id(&library(port, alice), serde_json::json!({ "Workspace": "desk" })));
 	let join = serde_json::json!({ "Join": at });
 	let search = |to: &str| serde_json::json!({ "Joined": { "id": at, "part": { "Search": to } } });
 	let access = |link: &str| serde_json::json!({ "Access": { "workspace": "desk", "link": link } });
@@ -752,20 +874,20 @@ fn a_shared_workspace_is_one_its_writers_edit_and_its_readers_watch() {
 	assert_eq!(edit(port, carol, join.clone()).0, 200);
 	assert_eq!(edit(port, bob, join.clone()).0, 200, "joining again changes nothing");
 	assert_ne!(edit(port, alice, join.clone()).0, 200, "its owner is no member of their own");
-	assert_ne!(edit(port, bob, serde_json::json!({ "Join": "../alice/x" })).0, 200, "an owner that isn't a plain name");
+	assert_ne!(edit(port, bob, serde_json::json!({ "Join": "../1/x" })).0, 200, "an owner that isn't a plain name");
 	assert_eq!(
 		library(port, alice)["access"]["desk"],
-		serde_json::json!({ "link": "Reader", "members": { "bob": "Writer", "carol": "Reader" } }),
+		serde_json::json!({ "link": "Reader", "members": { "2": "Writer", "3": "Reader" } }),
 		"each as its address made them when they joined"
 	);
 
 	let held = joined(port, bob);
-	assert_eq!(held[&at]["owner"], "alice");
+	assert_eq!(held[&at]["owner"], "1");
 	assert_eq!(held[&at]["name"], "desk");
 	assert_eq!(held[&at]["role"], "Writer");
 	assert_eq!(held[&at]["workspace"], library(port, alice)["workspaces"]["desk"]);
 	assert_eq!(held[&at]["views"], serde_json::json!({ "Mine": mine }), "the owner's own views its tiles name");
-	assert_eq!(held[&at]["members"], serde_json::json!({ "bob": "Writer", "carol": "Reader" }));
+	assert_eq!(held[&at]["members"], serde_json::json!({ "2": "Writer", "3": "Reader" }));
 	assert_eq!(joined(port, carol)[&at]["role"], "Reader");
 	assert_eq!(joined(port, alice), serde_json::json!({}));
 
@@ -780,7 +902,7 @@ fn a_shared_workspace_is_one_its_writers_edit_and_its_readers_watch() {
 	assert_eq!(edit(port, bob, search("is:closed")).0, 200);
 	assert_eq!(library(port, alice)["workspaces"]["studio"]["lens"]["search"], "is:closed");
 
-	let remove = serde_json::json!({ "Member": { "workspace": "studio", "viewer": "carol", "role": null } });
+	let remove = serde_json::json!({ "Member": { "workspace": "studio", "viewer": "3", "role": null } });
 	assert_eq!(edit(port, alice, remove).0, 200);
 	assert_eq!(joined(port, carol), serde_json::json!({}));
 	assert_eq!(edit(port, bob, serde_json::json!({ "Leave": at })).0, 200);
@@ -796,7 +918,7 @@ fn a_shared_workspace_is_one_its_writers_edit_and_its_readers_watch() {
 #[test]
 fn a_share_link_pins_what_was_shared() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let (alice, bob) = (Some("alice"), Some("bob"));
 	let desk = r#"{"version":2,"grid":{"cells":[{"group":{"id":0,"tabs":["view:Mine"],"active":0},"x":0,"y":0,"w":48,"h":24,"desired_w":null,"desired_x":null,"desired_h":null,"rank":0}],"state":"Settled","next_group_id":1}}"#;
 	let mut mine = view("Mine", &["done"]);
@@ -814,7 +936,7 @@ fn a_share_link_pins_what_was_shared() {
 		serde_json::from_str::<String>(&body).unwrap()
 	};
 	let link = share(alice);
-	assert_eq!(link, "/l/ws/alice/desk@1?bands=xl");
+	assert_eq!(link, "/l/ws/1/desk@1?bands=xl");
 	assert_eq!(edit(port, alice, keep_view(view("Mine", &[]))).0, 200);
 	assert_eq!(edit(port, alice, lensed("desk", "Search", "is:closed")).0, 200);
 
@@ -837,14 +959,14 @@ fn a_share_link_pins_what_was_shared() {
 	assert_eq!(
 		forked["forks"],
 		serde_json::json!([
-			{ "item": { "View": "Mine" }, "upstream": { "owner": { "Viewer": "alice" }, "name": "Mine", "version": 1, "ahead": 0 } },
-			{ "item": { "Workspace": "desk" }, "upstream": { "owner": { "Viewer": "alice" }, "name": "desk", "version": 1, "ahead": 0 } },
+			{ "item": { "View": "Mine" }, "upstream": { "owner": { "Viewer": "1" }, "name": "Mine", "version": 1, "ahead": 0 } },
+			{ "item": { "Workspace": "desk" }, "upstream": { "owner": { "Viewer": "1" }, "name": "desk", "version": 1, "ahead": 0 } },
 		])
 	);
 
-	assert_eq!(share(alice), "/l/ws/alice/desk@2?bands=xl", "its lens and the view it carries changed since");
+	assert_eq!(share(alice), "/l/ws/1/desk@2?bands=xl", "its lens and the view it carries changed since");
 	assert_eq!(
-		entry(&catalog(port, "bob"), serde_json::json!({ "Viewer": "bob" }), serde_json::json!({ "View": "Mine" }))["behind"],
+		entry(&catalog(port, "bob"), serde_json::json!({ "Viewer": "2" }), serde_json::json!({ "View": "Mine" }))["behind"],
 		1
 	);
 }
@@ -859,9 +981,8 @@ fn a_proposal_is_a_pull_request_replacing_only_that_object() {
 		&crate::common::parse_virtual("- [ ] Settle the board <!-- @mock_user https://github.com/o/config/issues/1 -->\n  body\n"),
 		Some(crate::common::Seed::new(0)),
 	);
-	crate::web::connect(&ctx, &[("alice", "alice", "ka")]);
 	ctx.remote_tokens(&[("ka", "alice", &[CONFIG_REPO])]);
-	let (_server, port) = serve(&ctx, &sourced(&["done"]), &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, &sourced(&["done"]), GATED);
 	let me = Some("alice");
 	assert_eq!(call(port, "POST", "/api/refresh", me, Some(serde_json::json!({}))).0, 200);
 	let since = Instant::now();
@@ -897,7 +1018,7 @@ fn a_proposal_is_a_pull_request_replacing_only_that_object() {
 #[test]
 fn a_viewers_scope_nests_in_any_scope_by_its_path() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, BOARD, &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, BOARD, GATED);
 	let me = Some("alice");
 	let keep = |name: &str| edit(port, me, serde_json::json!({ "Keep": { "Scope": { "name": name, "scope": { "repos": ["o/core"] } } } })).0;
 	assert_eq!(keep("Main / core"), 200, "inside the team's Main");
@@ -923,7 +1044,7 @@ fn a_viewers_scope_nests_in_any_scope_by_its_path() {
 #[test]
 fn a_point_of_the_chain_is_a_scope() {
 	let ctx = TestContext::build();
-	let (_server, port) = serve(&ctx, &format!("orgs.Main = [\"o\"]\n{BOARD}"), &["--viewer-header", "X-Auth-User"]);
+	let (_server, port) = serve(&ctx, &format!("orgs.Main = [\"o\"]\n{BOARD}"), GATED);
 	let me = Some("alice");
 	let (status, setup) = call(port, "GET", "/api/setup", me, None);
 	assert_eq!(status, 200, "{setup}");
@@ -999,7 +1120,7 @@ fn what_was_kept_before_lenses_is_brought_over_as_the_server_starts() {
 		"ids": { "BugsView": { "View": "Bugs" } },
 		"forks": [{ "item": { "View": "All" }, "upstream": { "owner": "Team", "name": "Triage", "version": 2, "ahead": 0 } }],
 		"recent": ["ws 1"],
-		"received": ["/l/ws/bob/desk@1?bands=xl&scope=Main", "/l/view/team/Triage@2"],
+		"received": ["/l/ws/2/desk@1?bands=xl&scope=Main", "/l/view/team/Triage@2"],
 	});
 	let pins = serde_json::json!([
 		{ "item": { "View": "Mine" }, "versions": [{ "construction": { "View": was("Mine", "is:pr") }, "carried": {} }] },
@@ -1008,12 +1129,12 @@ fn what_was_kept_before_lenses_is_brought_over_as_the_server_starts() {
 	let web = ctx.xdg.inner.root.join("data/tedi/web");
 	std::fs::create_dir_all(web.join("shared")).unwrap();
 	std::fs::create_dir_all(web.join("accounts")).unwrap();
-	std::fs::write(web.join("alice.json"), old.to_string()).unwrap();
-	std::fs::write(web.join("shared/bob.json"), pins.to_string()).unwrap();
+	std::fs::write(web.join(viewer_file("alice")), old.to_string()).unwrap();
+	std::fs::write(web.join("shared").join(viewer_file("bob")), pins.to_string()).unwrap();
 
-	let gate = ["--viewer-header", "X-Auth-User"];
+	let gate = GATED;
 	let running = format!("{}\n[board.scopes.Main]\nrepos = [\"o/*\"]\n", sourced(&["done"]));
-	let (server, port) = serve(&ctx, &running, &gate);
+	let (server, port) = serve(&ctx, &running, gate);
 	let me = Some("alice");
 	let mut held = library(port, me);
 	assert_eq!(held["workspace"], "ws 2", "the screen as left was no kept workspace's");
@@ -1051,13 +1172,13 @@ fn what_was_kept_before_lenses_is_brought_over_as_the_server_starts() {
 	);
 	assert_eq!(held["locked"], serde_json::json!(["kanban"]));
 	assert_eq!(held["ids"]["BugsView"], serde_json::json!({ "View": "Bugs" }));
-	assert_eq!(held["received"], serde_json::json!(["/l/ws/bob/desk@1?bands=xl", "/l/view/team/Triage@1"]));
+	assert_eq!(held["received"], serde_json::json!(["/l/ws/2/desk@1?bands=xl", "/l/view/team/Triage@1"]));
 	assert_eq!(
 		held["forks"][0]["upstream"],
 		serde_json::json!({ "owner": "Team", "name": "Triage", "version": null, "ahead": 0 })
 	);
 
-	let (status, body) = call(port, "POST", "/api/shared", me, Some(serde_json::json!({ "link": "/l/ws/bob/desk@1?bands=xl" })));
+	let (status, body) = call(port, "POST", "/api/shared", me, Some(serde_json::json!({ "link": "/l/ws/2/desk@1?bands=xl" })));
 	assert_eq!(status, 200, "{body}");
 	let shared: serde_json::Value = serde_json::from_str(&body).unwrap();
 	assert_eq!(
@@ -1066,11 +1187,11 @@ fn what_was_kept_before_lenses_is_brought_over_as_the_server_starts() {
 	);
 
 	let read = |file: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(web.join("before-1").join(file)).unwrap()).unwrap();
-	assert_eq!((read("alice.json"), read("shared/bob.json")), (old, pins), "as they were");
+	assert_eq!((read(&viewer_file("alice")), read(&format!("shared/{}", viewer_file("bob")))), (old, pins), "as they were");
 	assert_eq!(edit(port, me, lensed("ws 1", "Search", "is:closed")).0, 200);
 	held = library(port, me);
 	drop(server);
-	let (_server, port) = serve(&ctx, &running, &gate);
+	let (_server, port) = serve(&ctx, &running, gate);
 	assert_eq!(library(port, me), held, "brought over once");
 }
 
@@ -1104,7 +1225,7 @@ fn what_was_kept_before_views_were_layouts_is_brought_over_as_the_server_starts(
 		],
 		"recent": ["ws 1"],
 		"autosaved": {},
-		"received": ["/l/columns/bob/theirs@1", "/l/ws/bob/desk@1?bands=xl"],
+		"received": ["/l/columns/2/theirs@1", "/l/ws/2/desk@1?bands=xl"],
 	});
 	let pins = serde_json::json!([
 		{ "item": { "Columns": "theirs" }, "versions": [{ "construction": { "Columns": { "by": "repo" } }, "carried": {} }] },
@@ -1112,16 +1233,16 @@ fn what_was_kept_before_views_were_layouts_is_brought_over_as_the_server_starts(
 	]);
 	let web = ctx.xdg.inner.root.join("data/tedi/web");
 	std::fs::create_dir_all(web.join("shared")).unwrap();
-	std::fs::write(web.join("alice.json"), old.to_string()).unwrap();
-	std::fs::write(web.join("shared/bob.json"), pins.to_string()).unwrap();
+	std::fs::write(web.join(viewer_file("alice")), old.to_string()).unwrap();
+	std::fs::write(web.join("shared").join(viewer_file("bob")), pins.to_string()).unwrap();
 	std::fs::write(web.join("version"), "2").unwrap();
 
-	let gate = ["--viewer-header", "X-Auth-User"];
+	let gate = GATED;
 	let running = format!(
 		"[board]\nsource = {{ repo = \"{CONFIG_REPO}\", path = \"board.toml\", branch = \"main\" }}\n\n{}",
 		triage.replace("Triage", "kanban").replace("shown = []\nhidden = [\"done\"]", "shown = [\"repo\"]")
 	);
-	let (server, port) = serve(&ctx, &running, &gate);
+	let (server, port) = serve(&ctx, &running, gate);
 	let me = Some("alice");
 	let held = library(port, me);
 	assert_eq!(
@@ -1158,25 +1279,25 @@ fn what_was_kept_before_views_were_layouts_is_brought_over_as_the_server_starts(
 		held["forks"],
 		serde_json::json!([{ "item": { "View": "Bugs" }, "upstream": { "owner": "Team", "name": "kanban", "version": null, "ahead": 2 } }])
 	);
-	assert_eq!(held["received"], serde_json::json!(["/l/ws/bob/desk@1?bands=xl"]));
+	assert_eq!(held["received"], serde_json::json!(["/l/ws/2/desk@1?bands=xl"]));
 
-	let (status, body) = call(port, "POST", "/api/shared", me, Some(serde_json::json!({ "link": "/l/ws/bob/desk@1?bands=xl" })));
+	let (status, body) = call(port, "POST", "/api/shared", me, Some(serde_json::json!({ "link": "/l/ws/2/desk@1?bands=xl" })));
 	assert_eq!(status, 200, "{body}");
 	assert!(body.contains("view:kanban"), "{body}");
 
 	let read = |file: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(web.join("before-3").join(file)).unwrap()).unwrap();
-	assert_eq!((read("alice.json"), read("shared/bob.json")), (old, pins), "as they were");
+	assert_eq!((read(&viewer_file("alice")), read(&format!("shared/{}", viewer_file("bob")))), (old, pins), "as they were");
 	drop(server);
-	let (_server, port) = serve(&ctx, &running, &gate);
+	let (_server, port) = serve(&ctx, &running, gate);
 	assert_eq!(library(port, me), held, "brought over once");
 }
 
 #[test]
 fn a_viewers_scope_outlives_the_teams_one_it_was_in() {
 	let ctx = TestContext::build();
-	let gate = ["--viewer-header", "X-Auth-User"];
+	let gate = GATED;
 	let scoped = format!("{BOARD}\n[board.scopes.EV.Main]\nrepos = [\"o/*\"]\n");
-	let (server, port) = serve(&ctx, &scoped, &gate);
+	let (server, port) = serve(&ctx, &scoped, gate);
 	let me = Some("alice");
 	let keep = |name: &str| edit(port, me, serde_json::json!({ "Keep": { "Scope": { "name": name, "scope": { "repos": ["o/core"] } } } })).0;
 	for name in ["core", "EV / Main / core", "EV / Main / core / deep"] {
@@ -1191,7 +1312,7 @@ fn a_viewers_scope_outlives_the_teams_one_it_was_in() {
 
 	std::fs::write(ctx.xdg.inner.root.join("data/tedi/web/version"), "1").unwrap();
 	let gone = BOARD.replace("[board.scopes.Main]\nrepos = [\"o/*\"]\n", "");
-	let (_server, port) = serve(&ctx, &gone, &gate);
+	let (_server, port) = serve(&ctx, &gone, gate);
 	let held = library(port, me);
 	assert_eq!(held["scopes"].as_object().unwrap().keys().collect::<Vec<_>>(), ["core", "core (2)", "core (2) / deep"]);
 	assert_eq!(held["favorites"], serde_json::json!([{ "Scope": "core (2)" }]));
@@ -1205,29 +1326,29 @@ fn bringing_data_over_cut_short_is_run_again_whole() {
 	std::fs::create_dir_all(&web).unwrap();
 	let old = |scope: &str| serde_json::json!({ "scope": scope, "on_screen": { "tiles": {}, "columns": {} }, "filters": {}, "workspaces": {}, "columns": {}, "favorites": [] }).to_string();
 	for viewer in ["alice", "bob"] {
-		std::fs::write(web.join(format!("{viewer}.json")), old("Main")).unwrap();
+		std::fs::write(web.join(viewer_file(viewer)), old("Main")).unwrap();
 	}
-	let gate = ["--viewer-header", "X-Auth-User"];
-	let (server, port) = serve(&ctx, BOARD, &gate);
+	let gate = GATED;
+	let (server, port) = serve(&ctx, BOARD, gate);
 	let over = library(port, Some("bob"));
 	assert_eq!(over["workspaces"]["ws 1"]["lens"], lens("repo:o/*", "", "rank"));
 	drop(server);
 
 	std::fs::remove_file(web.join("version")).unwrap();
-	std::fs::write(web.join("bob.json"), old("Main")).unwrap(); // alice's was written, bob's wasn't
-	let (server, port) = serve(&ctx, BOARD, &gate);
+	std::fs::write(web.join(viewer_file("bob")), old("Main")).unwrap(); // alice's was written, bob's wasn't
+	let (server, port) = serve(&ctx, BOARD, gate);
 	assert_eq!(library(port, Some("alice"))["workspaces"], over["workspaces"]);
 	assert_eq!(library(port, Some("bob"))["workspaces"], over["workspaces"]);
 	drop(server);
 
 	std::fs::remove_file(web.join("version")).unwrap();
 	std::fs::remove_dir_all(web.join("before-1")).unwrap();
-	std::fs::write(web.join("alice.json"), old("Main")).unwrap();
-	std::fs::write(web.join("bob.json"), "not a library").unwrap();
+	std::fs::write(web.join(viewer_file("alice")), old("Main")).unwrap();
+	std::fs::write(web.join(viewer_file("bob")), "not a library").unwrap();
 	let out = ctx.run(&["--mock", "web", "--addr", "127.0.0.1:0"]);
 	assert!(!out.status.success());
-	assert!(out.stderr.contains("bob"), "{}", out.stderr);
-	assert_eq!(std::fs::read_to_string(web.join("alice.json")).unwrap(), old("Main"), "all or nothing");
+	assert!(out.stderr.contains(&format!("{}'s library", crate::common::github_id("bob"))), "{}", out.stderr);
+	assert_eq!(std::fs::read_to_string(web.join(viewer_file("alice"))).unwrap(), old("Main"), "all or nothing");
 }
 
 #[test]

@@ -151,7 +151,7 @@
                 git -C "$issues" config user.name "tedi web"
                 git -C "$issues" config user.email "tedi-web@localhost"
               fi
-              exec tedi web --addr 0.0.0.0:7341 --public ${webBundle "team/tasks"} --pull-every 10m --viewer-header X-Auth-User
+              exec tedi web --addr 0.0.0.0:7341 --public ${webBundle "team/tasks"} --pull-every 10m --origin https://evinvest.ltd/team/tasks --seal-key /secrets/ACCOUNTS_SEAL_KEY
             '';
           };
           containerStd = v_flakes.container.implement {
@@ -160,7 +160,9 @@
               secretEnv = {
                 GITHUB_APP_ID = "required";
                 GITHUB_APP_PRIVATE_KEY = "required";
-                RP_CLIENT_SECRET_TEDI = "required";
+                GITHUB_APP_CLIENT_ID = "required";
+                GITHUB_APP_CLIENT_SECRET = "required";
+                ACCOUNTS_SEAL_KEY = "required"; # 32 random bytes, base64: `head -c32 /dev/urandom | base64`
                 GITHUB_WEBHOOK_SECRET = "optional";
               };
               port = 7341;
@@ -179,12 +181,10 @@
                     private_key.file = "/secrets/GITHUB_APP_PRIVATE_KEY";
                   };
                   github_webhook_secret.file = "/secrets/GITHUB_WEBHOOK_SECRET";
-                  # each viewer's GitHub is their concierge account's connection (concierge docs/CONNECTIONS.md)
-                  concierge = {
-                    endpoint.env = "CONCIERGE_GRPC_ADDR"; # set by devops, whose network policy admits it from the same declaration
-                    client_id = "tedi";
-                    client_secret.file = "/secrets/RP_CLIENT_SECRET_TEDI";
-                    account_page = "https://evinvest.ltd/account?section=security";
+                  # people sign in with GitHub through the App's OAuth client; their grants are sealed on the volume
+                  github_app_client = {
+                    id.file = "/secrets/GITHUB_APP_CLIENT_ID";
+                    secret.file = "/secrets/GITHUB_APP_CLIENT_SECRET";
                   };
                 };
               };

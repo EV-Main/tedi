@@ -752,12 +752,14 @@
  ],
  "tokens": {
   "tok-ann": {
+   "id": 2000,
    "login": "ann",
    "repos": [
     "ann/notes"
    ]
   },
   "tok-team": {
+   "id": 999,
    "login": "mock_user",
    "repos": [
     "ev-estate/deeds",

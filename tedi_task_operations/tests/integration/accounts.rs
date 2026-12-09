@@ -1,5 +1,5 @@
-//! Accounts: each viewer behind a gate acts through the GitHub connection their account holds. What its token reaches is
-//! all they see, and an edit is made as them; whoever the gate lets in signed out sees and keeps nothing.
+//! Accounts: each viewer signs in with GitHub, and the grant they give the App is kept for them. What its token reaches is
+//! all they see, and an edit is made as them; whoever is signed out sees and keeps nothing.
 
 use std::{
 	collections::BTreeSet,
@@ -10,12 +10,11 @@ use serde_json::{Value, json};
 
 use crate::{
 	common::{Seed, TestContext, parse_virtual},
-	web::{BOARD, SECRET, call, connect, deliver, serve},
+	web::{BOARD, GATED, SECRET, call, confirm_tool, deliver, serve, sign_out},
 };
 
 const TEAM: &str = "https://github.com/o/r/issues/1";
 const PRIVATE: &str = "https://github.com/alice/priv/issues/1";
-const GATED: [&str; 2] = ["--viewer-header", "X-Auth-User"];
 
 /// Those that name an issue, a repo or a milestone: refused outright, not answered emptily.
 const REFUSED: [&str; 8] = [
@@ -73,10 +72,9 @@ fn account(port: u16, user: &str) -> Value {
 	serde_json::from_str(&body).unwrap()
 }
 
-/// alice and bob connected, what alice's connection reaches stored and hers, served on the port.
+/// alice signed in, what her GitHub reaches stored and hers, served on the port.
 fn with_alice(ctx: &TestContext) -> (crate::web::Server, u16) {
-	connect(ctx, &[("alice", "alice", "ka"), ("bob", "bob", "kb")]);
-	let (server, port) = serve(ctx, &config(), &GATED);
+	let (server, port) = serve(ctx, &config(), GATED);
 	until("what alice reaches is pulled", || {
 		let board = board(port, "alice");
 		board.contains("Secret plan") && board.contains("Team task")
@@ -157,10 +155,10 @@ fn what_one_account_brings_is_out_of_anothers_reach() {
 	let (_, unheard_of) = call(port, "POST", "/api/thread", Some("bob"), Some(json!({ "link": "https://github.com/alice/nowhere/issues/1" })));
 	assert_eq!(refused.replace("priv", "nowhere"), unheard_of, "nor does a refusal tell whether it is here");
 
-	until("bob's connection is pulled", || {
-		account(port, "bob")["login"] == "bob" && call(port, "GET", "/api/setup", Some("bob"), None).1.contains("\"bob\":\"bob\"")
+	until("bob's GitHub is pulled", || {
+		account(port, "bob")["view"]["handle"] == "@bob" && call(port, "GET", "/api/setup", Some("bob"), None).1.contains("\"2\":\"bob\"")
 	});
-	assert!(!board(port, "bob").contains("Secret"), "a connection reaches what its own token lists");
+	assert!(!board(port, "bob").contains("Secret"), "a viewer reaches what their own token lists");
 
 	assert_eq!(
 		post(port, "alice", "/api/thread", json!({ "link": PRIVATE }))["comments"],
@@ -183,33 +181,30 @@ fn what_a_connection_no_longer_reaches_leaves_reach() {
 	ctx.remote_tokens(&[("ka", "alice", &["alice/priv"])]);
 	post(port, "alice", "/api/refresh", json!({}));
 	until("it is back", || board(port, "alice").contains("Secret plan"));
-	connect(&ctx, &[("bob", "bob", "kb")]);
-	assert!(!board(port, "alice").contains("Secret"), "a connection removed takes its reach at once, before any pull");
-	let held = account(port, "alice");
-	assert_eq!(held["login"], Value::Null);
-	assert!(held["unusable"].as_str().unwrap().contains("no GitHub"), "it says why: {held}");
-
-	connect(&ctx, &[("alice", "alice", "ka")]);
-	until("it is back with the connection", || board(port, "alice").contains("Secret plan"));
+	sign_out(port, "alice");
+	let (_, signed_out) = call(port, "POST", "/api/board", None, Some(json!({ "first": [] })));
+	assert!(!signed_out.contains("Secret"), "signing out takes the reach at once");
+	until("it is back with a sign-in", || board(port, "alice").contains("Secret plan"));
 	ctx.remote_tokens(&[]);
 	post(port, "alice", "/api/refresh", json!({}));
 	until("it leaves with the token GitHub no longer takes", || !board(port, "alice").contains("Secret"));
 }
 
 #[test]
-fn a_viewers_github_is_their_connection_and_tedi_keeps_no_token() {
+fn a_viewers_github_is_whom_they_signed_in_as_and_its_token_is_never_served() {
 	let ctx = TestContext::build();
 	seed(&ctx);
 	let (_server, port) = with_alice(&ctx);
 	let held = account(port, "alice");
-	assert_eq!(held["login"], "alice", "the login is the connection's, never typed");
+	assert_eq!(held["view"]["handle"], "@alice", "the login is GitHub's, never typed");
+	assert_eq!(held["view"]["connections"][0]["state"], "active");
 	assert_eq!(held["scopes"][0]["scope"], "alice", "what it reaches is the App's installations it sees, never typed either");
 	for path in ["/api/account", "/api/setup", "/api/library"] {
 		assert!(!call(port, "GET", path, Some("alice"), None).1.contains("\"ka\""), "{path}");
 	}
-	let kept = std::fs::read_to_string(ctx.xdg.data_dir().join("web/accounts/alice.json")).unwrap();
+	let kept = std::fs::read_to_string(ctx.xdg.data_dir().join(format!("web/accounts/{}.json", crate::common::github_id("alice")))).unwrap();
 	assert!(!kept.contains("ka"), "{kept}");
-	assert_eq!(account(port, "carol")["unusable"], "no GitHub is connected to your account");
+	assert_eq!(account(port, "")["view"]["kind"], "signedOut");
 }
 
 #[test]
@@ -224,9 +219,8 @@ fn keys_kept_before_connections_are_dropped_as_the_server_starts() {
 		json!({ "login": "alice", "keys": { "alice": "ka" }, "scopes": { "alice": { "listed": ["alice/priv"], "outcome": null } } }).to_string(),
 	)
 	.unwrap();
-	let (_server, port) = serve(&ctx, &config(), &GATED);
+	let (_server, _) = serve(&ctx, &config(), GATED);
 	assert!(!web.join("accounts/alice.json").exists());
-	assert!(!board(port, "alice").contains("Secret"), "what a key listed is no reach without a connection");
 }
 
 #[test]
@@ -244,7 +238,7 @@ fn a_move_is_its_viewers() {
 		)
 	};
 	let (status, body) = select("carol", TEAM);
-	assert_ne!(status, 200, "carol connected nothing: who moves it is unknown: {body}");
+	assert_ne!(status, 200, "carol's GitHub reaches no o/r: {body}");
 
 	// created since the last pull
 	ctx.remote_in(
@@ -270,7 +264,6 @@ fn a_comment_is_edited_by_its_authors_account_alone() {
 	let ctx = TestContext::build();
 	seed(&ctx);
 	let (_server, port) = with_alice(&ctx);
-	connect(&ctx, &[("alice", "alice", "ka"), ("carol", "carol", "kc")]);
 	until("carol reaches it", || board(port, "carol").contains("Secret plan"));
 
 	assert_eq!(
@@ -314,7 +307,7 @@ fn a_delivery_is_taken_for_what_a_connection_reaches() {
 }
 
 #[test]
-fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
+fn whoever_is_signed_out_sees_and_keeps_nothing() {
 	let ctx = TestContext::build();
 	seed(&ctx);
 	let (_server, port) = with_alice(&ctx);
@@ -330,7 +323,7 @@ fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
 	for path in ["/api/library", "/api/joined", "/api/catalog"] {
 		assert_eq!(call(port, "GET", path, None, None).0, 200, "{path}");
 	}
-	assert!(account(port, "")["unusable"].as_str().is_some(), "it says why nothing is reached");
+	assert_eq!(account(port, "")["view"]["kind"], "signedOut", "it offers a sign-in");
 
 	for (method, path, body) in attempts() {
 		let (status, answer) = call(port, method, path, None, body.clone());
@@ -340,4 +333,44 @@ fn whoever_the_gate_lets_in_signed_out_sees_and_keeps_nothing() {
 			assert_ne!(status, 200, "{path} {body:?}: {answer}");
 		}
 	}
+}
+
+#[test]
+fn a_tool_signed_in_through_the_browser_acts_as_its_viewer() {
+	let ctx = TestContext::build();
+	seed(&ctx);
+	let (_server, port) = with_alice(&ctx);
+	let tool = TestContext::build();
+	tool.xdg
+		.write_config("config.toml", &format!("github_token = \"test_token\"\nhome = \"http://127.0.0.1:{port}\"\n"));
+	let move_it = || tool.run(&["--mock", "move", TEAM, "kanban/selected"]);
+	let out = move_it();
+	assert!(out.stderr.contains("tedi login"), "signed out, it is told how to sign in: {}", out.stderr);
+
+	let opened = tool.xdg.inner.root.join("opened");
+	let bin = tool.xdg.inner.root.join("bin");
+	std::fs::create_dir(&bin).unwrap();
+	std::fs::write(bin.join("xdg-open"), format!("#!/bin/sh\nprintf %s \"$1\" > {0}.new && mv {0}.new {0}\n", opened.display())).unwrap();
+	std::fs::set_permissions(bin.join("xdg-open"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+	let mut cmd = std::process::Command::new(crate::common::get_binary_path());
+	cmd.args(["--mock", "login"]).envs(crate::common::BINARY_ENV).envs(tool.xdg.env_vars());
+	cmd.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+	let mut login = cmd.spawn().unwrap();
+	let since = Instant::now();
+	while !opened.exists() {
+		assert!(since.elapsed() < Duration::from_secs(30), "no browser was opened");
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	confirm_tool(port, "alice", &std::fs::read_to_string(&opened).unwrap());
+	assert!(login.wait().unwrap().success());
+
+	let out = move_it();
+	assert!(out.status.success(), "{}", out.stderr);
+	let cards = board(port, "alice");
+	let card = cards
+		.lines()
+		.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Read"]["cards"].as_array().cloned().unwrap_or_default())
+		.find(|c| c["title"] == "Team task")
+		.expect("Team task is stored");
+	assert_eq!((&card["states"]["kanban"], &card["assignees"]), (&json!("selected"), &json!(["alice"])), "moved as alice");
 }

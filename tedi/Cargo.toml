@@ -29,6 +29,7 @@ clap_complete.workspace = true
 color-eyre.workspace = true
 config.workspace = true
 derive_more.workspace = true
+ev_lib = { workspace = true, features = ["accounts_server"] }
 jiff.workspace = true
 miette.workspace = true # `v_utils::clientside!` expands to it
 serde.workspace = true

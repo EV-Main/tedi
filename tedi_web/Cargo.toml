@@ -25,10 +25,12 @@ required-features = ["web"] # the client; the server is `tedi web`
 web = [
     "dioxus/web",
     "dioxus-fullstack/web",
-    "dep:ev_lib",
+    "ev_lib/uikit_dioxus",
+    "ev_lib/wasm",
     "tilers/dioxus",
     "dep:web-sys",
     "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
     "dep:getrandom",
     "dep:futures",
     "dep:gloo-timers",
@@ -53,8 +55,9 @@ server = [
     "dep:tracing",
     "dep:toml",
     "dep:toml_edit",
-    "dep:evconcierge_client",
-    "dep:uuid",
+    "ev_lib/accounts_server",
+    "ev_lib/accounts_sqlite",
+    "ev_lib/accounts_test",
 ]
 
 [dependencies]
@@ -64,8 +67,7 @@ dioxus.workspace = true
 dioxus-fullstack.workspace = true
 dioxus-server = { workspace = true, optional = true }
 # web
-ev_lib = { workspace = true, features = ["uikit_dioxus", "wasm"], optional = true }
-evconcierge_client = { workspace = true, optional = true }
+ev_lib = { workspace = true, features = ["accounts"] }
 futures = { workspace = true, optional = true }
 getrandom = { workspace = true, features = ["wasm_js"], optional = true } # v_utils (via tedi_core) hashes with ahash
 gloo-timers = { workspace = true, features = ["futures"], optional = true }
@@ -88,9 +90,9 @@ toml_edit = { workspace = true, optional = true }
 tower-http = { workspace = true, features = ["fs"], optional = true }
 tracing = { workspace = true, optional = true }
 urlencoding.workspace = true
-uuid = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
-web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "Document", "Element", "Event", "EventInit", "EventTarget", "FocusEvent", "History", "HtmlDocument", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "Location", "Navigator", "Node", "Performance", "Selection", "Storage", "Window"], optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "Document", "Element", "Event", "EventInit", "EventTarget", "FocusEvent", "History", "HtmlDocument", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "Location", "Navigator", "Node", "Performance", "RequestInit", "Response", "Selection", "Storage", "Window"], optional = true }
 
 [build-dependencies]
 ev_lib_classes.workspace = true

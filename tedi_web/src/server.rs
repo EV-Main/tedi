@@ -3,13 +3,12 @@
 //! lock itself.
 
 mod accounts;
-mod connections;
 mod migrate;
 
 use std::{
 	collections::{BTreeMap, BTreeSet, HashMap},
 	net::SocketAddr,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{Arc, LazyLock, OnceLock},
 	time::Duration,
 };
@@ -17,13 +16,13 @@ use std::{
 use accounts::Caller;
 pub use accounts::account;
 use color_eyre::eyre::{Result, WrapErr as _, bail, eyre};
-pub use connections::Connections;
 use dioxus::server::{
 	DioxusRouterExt as _, FullstackState,
 	axum::{self, Router, body::Bytes, routing::post},
 	http::{HeaderMap, StatusCode},
 };
 use dioxus_fullstack::ServerEvents;
+use ev_lib::accounts_server as acc;
 use futures::{Stream, StreamExt as _};
 use tedi_core::{
 	IssueLink, MilestoneLink, RepoInfo,
@@ -46,8 +45,13 @@ use crate::api::{
 	Shared, Shelf, Tick, Upstream, Usage, Version, View, Workspace, diff,
 };
 
+/// Each sign-in lasts this long; what it reaches is GitHub's to say on every pull.
+const SESSION: Duration = Duration::from_secs(30 * 24 * 3600);
+
 /// Each team object's versions, oldest first, with what each holds: a version per commit that changed it.
 type Versions = BTreeMap<Item, Vec<(Version, Construction)>>;
+
+type Signing = Arc<acc::Accounts<accounts::Directory, acc::store::Sqlite>>;
 
 pub struct Settings {
 	pub addr: SocketAddr,
@@ -80,14 +84,22 @@ pub struct Source {
 
 /// Whose library a request reads and edits.
 pub enum Viewer {
-	/// Behind a gate naming the signed-in user in `name`; a request without it is anonymous. Each sees what the connection
-	/// `connections` holds of them reaches, and acts on GitHub through it.
-	Header { name: String, connections: Connections },
+	/// Each signs in with GitHub at `origin` (where the board is served, with the path it is under), keyed by their GitHub id;
+	/// a request signed out is anonymous. Each sees what the grant they gave the App reaches, and acts on GitHub through it,
+	/// sealed at rest under `seal` (32 random bytes, base64).
+	GitHub { origin: String, app: SignIn, seal: PathBuf },
 	/// Ungated: whoever runs this instance, as its GitHub user, over what `watch` names: owners and `owner/repo`s, what
 	/// the periodic pull pulls and the only repos a webhook delivery is pulled for.
 	Operator { watch: Vec<String> },
 }
 
+/// Whom people sign in with.
+pub enum SignIn {
+	/// The instance's GitHub App, by its OAuth client.
+	App(acc::Client),
+	/// `--mock`'s: a stand-in GitHub served at `/github`, signing in the mock's people.
+	StandIn,
+}
 pub async fn serve(mut config: Settings) -> Result<()> {
 	use dioxus::server::axum::{
 		extract::Request,
@@ -104,6 +116,16 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	ANNOUNCE.set(announce).map_err(|_| eyre!("one server per process"))?;
 
 	let mut router = Router::new().register_server_functions().with_state(FullstackState::headless());
+	if let Viewer::GitHub { origin, app, seal } = &settings().viewer {
+		let (signing, stand_in) = signing(origin, app, seal, addr).await?;
+		router = router
+			.merge(signing.router())
+			.layer(dioxus::server::axum::middleware::from_fn_with_state(signing.clone(), acc::Accounts::gate));
+		if let Some(stand_in) = stand_in {
+			router = router.nest("/github", stand_in);
+		}
+		SIGNING.set(signing).map_err(|_| eyre!("one server per process"))?;
+	}
 	if settings().webhook_secret.is_some() {
 		router = router.route("/webhook", post(webhook));
 	}
@@ -146,28 +168,22 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	let mut serving = tokio::task::JoinSet::new(); // a pull's git processes hold up whatever shares its task
 	serving.spawn(axum::serve(listener, router).into_future());
 	let served = async { Ok(serving.join_next().await.expect("spawned above")??) };
-	let followed = async {
-		match &settings().viewer {
-			Viewer::Header { connections, .. } => connections.follow().await,
-			Viewer::Operator { .. } => std::future::pending().await, // the operator's GitHub is the instance's own
-		}
-	};
-	tokio::try_join!(served, puller(announced), Box::pin(reader()), followed)?; // main polls this whole future off its stack
+	tokio::try_join!(served, puller(announced), Box::pin(reader()))?; // main polls this whole future off its stack
 	Ok(())
 }
 
 /// What the viewer sees pulled now, after any pull already running.
-pub fn refresh(headers: &HeaderMap) -> Result<()> {
-	match (&settings().viewer, signed(headers)?) {
+pub async fn refresh(headers: &HeaderMap) -> Result<()> {
+	match (&settings().viewer, signed(headers).await?) {
 		(Viewer::Operator { watch }, _) => watch.iter().for_each(|w| announce(Pull::Watched(w.clone()))),
-		(Viewer::Header { .. }, Some(key)) => announce(Pull::Account(key)),
-		(Viewer::Header { .. }, None) => {} // anonymous: reaches nothing
+		(Viewer::GitHub { .. }, Some(key)) => announce(Pull::Account(key)),
+		(Viewer::GitHub { .. }, None) => {} // anonymous: reaches nothing
 	}
 	Ok(())
 }
 
-pub fn changes(headers: &HeaderMap) -> Result<ServerEvents<Tick>> {
-	let me = signed(headers)?;
+pub async fn changes(headers: &HeaderMap) -> Result<ServerEvents<Tick>> {
+	let me = signed(headers).await?;
 	let missed = futures::stream::iter([Ok(Tick::Board)]); // whatever changed before it was subscribed; and a proxy may hold the headers until a first byte
 	let ticks = tokio_stream::wrappers::BroadcastStream::new(CHANGES.subscribe()).flat_map(move |told| {
 		let ticks = match told {
@@ -182,16 +198,16 @@ pub fn changes(headers: &HeaderMap) -> Result<ServerEvents<Tick>> {
 
 pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 	let s = settings();
-	let viewer = signed(headers)?;
+	let viewer = signed(headers).await?;
 	Ok(Setup {
 		me: Caller::of(headers).await?.act(async { client::login() }).await,
 		people: match (&settings().viewer, &viewer) {
-			(Viewer::Header { .. }, Some(_)) => accounts::people()?,
-			(Viewer::Header { .. }, None) => BTreeMap::new(), // anonymous: who has an account here is not theirs to learn
+			(Viewer::GitHub { .. }, Some(_)) => accounts::people()?,
+			(Viewer::GitHub { .. }, None) => BTreeMap::new(), // anonymous: who has an account here is not theirs to learn
 			(Viewer::Operator { .. }, _) => BTreeMap::new(),  // the operator alone, whose login is `me`
 		},
 		viewer,
-		accounts: matches!(s.viewer, Viewer::Header { .. }),
+		accounts: matches!(s.viewer, Viewer::GitHub { .. }),
 		workflows: s.workflows.trees.clone(),
 		views: s.views.clone(),
 		orgs: s.orgs.clone(),
@@ -329,7 +345,7 @@ pub async fn resolve(headers: &HeaderMap, link: IssueLink, resolution: String) -
 }
 
 pub async fn library(headers: &HeaderMap) -> Result<Library> {
-	let Some(key) = signed(headers)? else { return Ok(ided("", Library::default())) }; // anonymous: keeps nothing, and no viewer is keyed ""
+	let Some(key) = signed(headers).await? else { return Ok(ided("", Library::default())) }; // anonymous: keeps nothing, and no viewer is keyed ""
 	let _held = LIBRARIES.lock().await;
 	let library = read_library(&key)?;
 	library
@@ -339,14 +355,14 @@ pub async fn library(headers: &HeaderMap) -> Result<Library> {
 }
 
 pub async fn edit_library(headers: &HeaderMap, edit: LibraryEdit) -> Result<Library> {
-	let key = viewer(headers)?;
+	let key = viewer(headers).await?;
 	let _held = LIBRARIES.lock().await;
 	land(&key, edit).await?;
 	read_library(&key)
 }
 
 pub async fn leave_library(headers: &HeaderMap, edits: Vec<LibraryEdit>) -> Result<()> {
-	let key = viewer(headers)?;
+	let key = viewer(headers).await?;
 	let _held = LIBRARIES.lock().await;
 	for edit in edits {
 		if let Err(e) = land(&key, edit).await {
@@ -357,7 +373,7 @@ pub async fn leave_library(headers: &HeaderMap, edits: Vec<LibraryEdit>) -> Resu
 }
 
 pub async fn joined(headers: &HeaderMap) -> Result<BTreeMap<String, Joined>> {
-	let Some(me) = signed(headers)? else { return Ok(BTreeMap::new()) }; // anonymous: a member of nothing
+	let Some(me) = signed(headers).await? else { return Ok(BTreeMap::new()) }; // anonymous: a member of nothing
 	let libraries = {
 		let _held = LIBRARIES.lock().await;
 		libraries()?
@@ -390,7 +406,7 @@ pub async fn joined(headers: &HeaderMap) -> Result<BTreeMap<String, Joined>> {
 }
 
 pub async fn catalog(headers: &HeaderMap) -> Result<Catalog> {
-	let me = signed(headers)?;
+	let me = signed(headers).await?;
 	let versions = versions().await?;
 	let libraries = {
 		let _held = LIBRARIES.lock().await;
@@ -495,7 +511,7 @@ pub async fn catalog(headers: &HeaderMap) -> Result<Catalog> {
 }
 
 pub async fn share(headers: &HeaderMap, item: Item, bands: Vec<tilers::core::Band>) -> Result<ShareLink> {
-	let me = viewer(headers)?;
+	let me = viewer(headers).await?;
 	let workspace = matches!(item, Item::Workspace(_));
 	if workspace == bands.is_empty() {
 		bail!("a workspace is shared for the bands it carries, and nothing else is");
@@ -551,7 +567,7 @@ pub async fn share(headers: &HeaderMap, item: Item, bands: Vec<tilers::core::Ban
 
 pub async fn shared(headers: &HeaderMap, link: ShareLink) -> Result<Shared> {
 	let shared = pinned(&link).await?;
-	let Some(me) = signed(headers)? else { return Ok(shared) }; // anonymous: no library to remember it in
+	let Some(me) = signed(headers).await? else { return Ok(shared) }; // anonymous: no library to remember it in
 	let _held = LIBRARIES.lock().await;
 	let mut library = read_library(&me)?;
 	library.received.retain(|l| *l != link);
@@ -561,7 +577,7 @@ pub async fn shared(headers: &HeaderMap, link: ShareLink) -> Result<Shared> {
 }
 
 pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: String) -> Result<String> {
-	let me = viewer(headers)?;
+	let me = viewer(headers).await?;
 	let construction = {
 		let _held = LIBRARIES.lock().await;
 		kept(&read_library(&me)?, &item).ok_or_else(|| eyre!("{} is not kept", item.name()))?
@@ -602,7 +618,7 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 /// The team's workflow `name` replaced by `workflow`, written out in the team's config, as a pull request on it; its url.
 pub async fn propose_workflow(headers: &HeaderMap, name: String, workflow: Workflow, message: String) -> Result<String> {
 	use toml_edit::{DocumentMut, Item as Toml};
-	let me = viewer(headers)?;
+	let me = viewer(headers).await?;
 	if !settings().workflows.trees.contains_key(&name) {
 		bail!("the team has no workflow {name}");
 	}
@@ -623,6 +639,54 @@ pub async fn propose_workflow(headers: &HeaderMap, name: String, workflow: Workf
 		Ok(doc.to_string())
 	})
 	.await
+}
+
+static SIGNING: OnceLock<Signing> = OnceLock::new();
+
+/// The sign-in at `origin`, its store beside the issues; with `--mock`, the stand-in GitHub it signs in at.
+async fn signing(origin: &str, app: &SignIn, seal: &Path, addr: SocketAddr) -> Result<(Signing, Option<Router>)> {
+	let (github, stand_in) = match app {
+		SignIn::App(client) => (acc::GitHub::new(client.clone()), None),
+		SignIn::StandIn => {
+			let stand_in = acc::StandIn::new(format!("http://{addr}/github"));
+			for person in tedi_task_operations::mock_github::people()? {
+				stand_in.signs_in(acc::User {
+					id: person.id,
+					login: person.login,
+					name: None,
+					email: None,
+					access_token: Some(person.token),
+				});
+			}
+			(stand_in.github(), Some(stand_in.router()))
+		}
+	};
+	let install = match client::login() {
+		Some(bot) => bot.strip_suffix("[bot]").map(|slug| format!("https://github.com/apps/{slug}/installations/new")),
+		None => bail!("whom the instance acts as on GitHub is unknown"),
+	};
+	if matches!(app, SignIn::App(_)) && install.is_none() {
+		bail!("people sign in to this board as users of its GitHub App, and it acts as no App");
+	}
+	let store = acc::store::Sqlite::open(&tedi_task_operations::paths::data_dir("web").join("accounts.sqlite")).await?;
+	let base = origin.trim_end_matches('/');
+	let path = base.split_once("://").and_then(|(_, rest)| rest.find('/').map(|at| &rest[at..])).unwrap_or_default(); // served at its host's root
+	let directory = accounts::Directory {
+		custody: acc::Custody::new(github.clone(), store.clone(), acc::Seal::from_file(seal)?, acc::Flights::local("grant", Duration::from_secs(30))),
+		connect: format!("{path}/auth/login/github"),
+		install,
+	};
+	let signing = acc::Accounts::new(
+		acc::Config {
+			origin: base.to_owned(),
+			providers: acc::Providers { github: Some(github), google: None },
+			cookies: "tedi",
+			session_ttl: SESSION,
+		},
+		directory,
+		store,
+	);
+	Ok((signing, stand_in))
 }
 
 /// A pull request onto the team's config, as `me` through their own connection, its content `write` made of the head's; its url.
@@ -893,7 +957,7 @@ async fn puller(mut announced: mpsc::UnboundedReceiver<Pull>) -> Result<()> {
 			_ = async { every.as_mut().expect("guarded").tick().await }, if every.is_some() => {
 				match &settings().viewer {
 					Viewer::Operator { watch } => watch.iter().cloned().map(Pull::Watched).collect(),
-					Viewer::Header { .. } => accounts::keys()?.into_iter().map(Pull::Account).collect(),
+					Viewer::GitHub { .. } => accounts::keys()?.into_iter().map(Pull::Account).collect(),
 				}
 			}
 		};
@@ -957,7 +1021,7 @@ async fn webhook(headers: HeaderMap, body: Bytes) -> StatusCode {
 			let owner = repo.full_name.split_once('/').map_or(repo.full_name.as_str(), |(owner, _)| owner);
 			let watch: &[String] = match &settings().viewer {
 				Viewer::Operator { watch } => watch,
-				Viewer::Header { .. } => &[],
+				Viewer::GitHub { .. } => &[],
 			};
 			if watch.iter().any(|w| w.eq_ignore_ascii_case(owner) || w.eq_ignore_ascii_case(&repo.full_name)) {
 				announce(Pull::Watched(repo.full_name));
@@ -999,15 +1063,15 @@ fn refused(edited: Result<()>) -> Result<Edited> {
 }
 
 /// The viewer's key, as their library's file stem.
-fn viewer(headers: &HeaderMap) -> Result<String> {
-	signed(headers)?.ok_or_else(|| eyre!("sign in to keep anything here"))
+async fn viewer(headers: &HeaderMap) -> Result<String> {
+	signed(headers).await?.ok_or_else(|| eyre!("sign in to keep anything here"))
 }
 
-/// [`viewer`]; none: anonymous, let in by the gate signed out.
-fn signed(headers: &HeaderMap) -> Result<Option<String>> {
+/// [`viewer`]; none: anonymous, signed out.
+async fn signed(headers: &HeaderMap) -> Result<Option<String>> {
 	let key = match &settings().viewer {
-		Viewer::Header { name, .. } => match headers.get(name) {
-			Some(key) => key.to_str()?.to_string(),
+		Viewer::GitHub { .. } => match accounts::signing()?.signed(headers).await? {
+			Some(key) => key,
 			None => return Ok(None),
 		},
 		Viewer::Operator { .. } => tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,

@@ -18,12 +18,12 @@ Screens and frames: 01-board 48:5386, 03-library 11:3139, 04-workspace 12:3114, 
 ## Specs and renders
 
 ```sh
-nix run .#e2e                  # specs/: the address against the screen (url), the order as labels (sort), workspaces and their lenses (workspace), a view nested by the chain (chain), what is on screen while it loads (loading), the account panel (account)
+nix run .#e2e                  # specs/: the address against the screen (url), the order as labels (sort), workspaces and their lenses (workspace), a view nested by the chain (chain), what is on screen while it loads (loading), the account menu (account)
 nix run .#figma                # every page the address can name, at 1440 and 390, onto a new page of `figmaFile` (flake.nix), "tedi — renders"
 ```
 
-Both rebuild, reseed and serve on ports of their own (`specs/stack.ts`), behind a proxy that signs each browser context in as a viewer
-with `libraries/04-workspace.json`. The renders are code's, never read back; the loop is the `figma-render` skill.
+Both rebuild, reseed and serve on ports of their own (`specs/stack.ts`), behind a proxy that signs each browser context in with the
+stand-in GitHub as a viewer of its own, with `libraries/04-workspace.json`. The renders are code's, never read back; the loop is the `figma-render` skill.
 ## Layout
 
 - `serve.sh`: builds, seeds and serves; `shoot.sh` and the specs run it.

@@ -39,6 +39,26 @@ const ENV_MOCK_CALL_LOG: &str = "tedi_MOCK_CALL_LOG";
 const FIRST_ISSUE_ID: u64 = 1000;
 const FIRST_COMMENT_ID: u64 = 5000;
 
+/// Someone the mock's GitHub knows, by the user token it is acted with.
+pub struct MockPerson {
+	pub id: u64,
+	pub login: String,
+	pub token: String,
+}
+
+/// The people of the mock state at `tedi_MOCK_STATE`, as they sign in.
+pub fn people() -> color_eyre::Result<Vec<MockPerson>> {
+	let Some(file) = std::env::var_os(ENV_MOCK_STATE) else {
+		color_eyre::eyre::bail!("a mock's people are in its state, and `{ENV_MOCK_STATE}` names none");
+	};
+	let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+	let tokens: BTreeMap<String, MockToken> = match state.get("tokens") {
+		Some(tokens) => serde_json::from_value(tokens.clone())?,
+		None => BTreeMap::new(), // nobody is known to sign in
+	};
+	Ok(tokens.into_iter().map(|(token, t)| MockPerson { id: t.id, login: t.login, token }).collect())
+}
+
 /// Mock Github client that stores all state in memory.
 /// Thread-safe for use in async contexts.
 pub struct MockGithubClient {
@@ -934,6 +954,8 @@ fn written_at(path: &Path) -> Option<std::time::SystemTime> {
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 struct MockToken {
+	/// Its user's GitHub id.
+	id: u64,
 	login: String,
 	/// `owner/repo`s.
 	repos: Vec<String>,
