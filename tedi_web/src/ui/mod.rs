@@ -62,8 +62,8 @@ const HELP: [(&str, &str); 7] = [
 
 #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = loading)]
 extern "C" {
-	/// The client runs: the frame, and what doesn't load from here on, are its to show.
-	fn started();
+	/// The client runs: the frame, and what doesn't load from here on, are its to show. When it did, by the page's clock.
+	fn started() -> f64;
 }
 
 /// How long what settles is let settle.
@@ -125,6 +125,8 @@ struct Ctx {
 	seen: Signal<Option<Seen>>,
 	/// What of the first board is in `stored`, and what has come by now.
 	loading: Signal<Loading>,
+	/// When the client ran, by the page's clock: the board's stage of the load began.
+	began: f64,
 	progress: Signal<Loading>,
 	/// What each tile on screen shows, and its name.
 	wanted: Signal<BTreeMap<u64, (String, Need)>>,
@@ -197,7 +199,7 @@ impl Ctx {
 
 	/// Whether some of what it shows isn't here yet.
 	fn awaits(&self, need: &Need) -> bool {
-		need.percent(&self.loading.read(), &self.board.read()).is_some()
+		need.part(&self.loading.read(), &self.board.read()).is_some()
 	}
 
 	/// What every view shows: the open workspace's lens.
@@ -1209,6 +1211,7 @@ fn Shell() -> Element {
 				api: Signal::new(None),
 				seen: Signal::new(None),
 				loading: Signal::new(Loading::default()),
+				began: started(),
 				progress: Signal::new(Loading::default()),
 				wanted: Signal::new(BTreeMap::new()),
 				order: Signal::new(Vec::new()),
@@ -1294,7 +1297,6 @@ fn Shell() -> Element {
 	});
 	let kept = use_callback(move |band| ctx.open_tiles()?.remove(&band));
 	use_kept(ctx.api, ctx.seen, kept, use_callback(move |made| ctx.keep_tiles(made)));
-	use_hook(started);
 	rsx! {
 		Live {}
 		logic::Logic {}
@@ -1380,16 +1382,14 @@ fn Live() -> Element {
 		gloo_timers::future::sleep(std::time::Duration::ZERO).await; // the tiles say what they show as they mount
 		loop {
 			match api::changes().await {
-				Ok(mut ticks) => {
-					reload(ctx).await;
+				Ok(mut ticks) =>
 					while let Some(tick) = ticks.next().await {
 						match tick {
 							Ok(Tick::Board) => reload(ctx).await,
 							Ok(Tick::Library) => ctx.reread().await,
 							Err(e) => ctx.say("live", toast::Tone::Error, format!("live updates: {e}"), None),
 						}
-					}
-				}
+					},
 				Err(e) => ctx.say("live", toast::Tone::Error, format!("live updates: {e}"), None),
 			}
 			gloo_timers::future::sleep(std::time::Duration::from_secs(3)).await; // the server restarted or the network dropped: reconnect
@@ -1442,14 +1442,16 @@ struct Loading {
 	sources: BTreeMap<Source, Share>,
 	ranked: bool,
 	failed: Option<String>,
+	/// When its head came, by the page's clock.
+	head: Option<f64>,
 }
 impl Loading {
 	fn whole(&self) -> bool {
 		self.ranked && self.sources.values().all(|s| s.loaded == s.of)
 	}
 
-	/// Of the sources `needed`: how much is here, or `None` once all is.
-	fn percent(&self, needed: impl Fn(&Source) -> bool) -> Option<u64> {
+	/// Of the sources `needed`: what part is here, or `None` once all is.
+	fn part(&self, needed: impl Fn(&Source) -> bool) -> Option<f64> {
 		let (mut loaded, mut of, mut ranked) = (0, 0, true);
 		for (source, share) in self.sources.iter().filter(|(s, _)| needed(s)) {
 			loaded += share.loaded;
@@ -1457,14 +1459,18 @@ impl Loading {
 			ranked &= self.ranked || source.holds != Holds::OpenIssues;
 		}
 		match self.sources.is_empty() || loaded < of || !ranked {
-			true => Some((100 * loaded).checked_div(of).unwrap_or(0).min(99)), // nothing sized yet; 100 is the view
+			true => Some(loaded as f64 / of.max(1) as f64), // nothing sized yet: none
 			false => None,
 		}
 	}
 
-	fn add(&mut self, part: &Part) {
+	/// `part`, come `at`.
+	fn add(&mut self, part: &Part, at: f64) {
 		match part {
-			Part::Head { sizes, .. } => self.sources = sizes.iter().map(|(s, of)| (s.clone(), Share { loaded: 0, of: *of })).collect(),
+			Part::Head { sizes, .. } => {
+				self.sources = sizes.iter().map(|(s, of)| (s.clone(), Share { loaded: 0, of: *of })).collect();
+				self.head = Some(at);
+			}
 			Part::Read { source, bytes, .. } => self.sources.get_mut(source).expect("the head sized every source").loaded += bytes,
 			Part::Ranks(_) => self.ranked = true,
 		}
@@ -1491,16 +1497,54 @@ impl Need {
 		}
 	}
 
-	/// How much of it is in `board`, of which `loaded` is; `None` once all of it.
-	fn percent(&self, loaded: &Loading, board: &Board) -> Option<u64> {
+	/// What part of it is in `board`, of which `loaded` is; `None` once all of it.
+	fn part(&self, loaded: &Loading, board: &Board) -> Option<f64> {
 		match self {
-			Need::Query(_) => loaded.percent(|s| self.covers(s)),
+			Need::Query(_) => loaded.part(|s| self.covers(s)),
 			Need::Cards(links) => {
 				let missing = links.iter().filter(|l| !board.cards.iter().any(|c| c.link == **l)).count();
-				let of = links.len();
-				(missing > 0 && loaded.percent(|s| self.covers(s)).is_some()).then(|| (100 * (of - missing)).div_euclid(of) as u64)
+				(missing > 0 && loaded.part(|s| self.covers(s)).is_some()).then(|| (links.len() - missing) as f64 / links.len() as f64)
 			}
 		}
+	}
+}
+
+/// How far a view's load is at `now`, `part` of what it shows here, the client having run at `began` and the board's head
+/// come at `head`.
+fn shown(head: Option<f64>, part: f64, began: f64, now: f64) -> u64 {
+	match head {
+		None => estimate(now, [("board", now - began, None), ("cards", 0.0, None)]),
+		Some(head) => estimate(now, [("cards", now - head, Some(part))]),
+	}
+}
+
+/// In percent of the time a load is guessed to take, how far it is at `now`, the stages it has yet to end being
+/// `(stage, time spent in it, part of it done)`: that part tells how long the rest takes, else it takes what it took the
+/// last time here, or half again what it has so far. loading.js guesses the stages before the client runs alike.
+fn estimate(now: f64, stages: impl IntoIterator<Item = (&'static str, f64, Option<f64>)>) -> u64 {
+	let kept = web_sys::window().expect("runs in a browser").local_storage().ok().flatten(); // withheld by the browser: no load before this one is known
+	let took = |stage: &str| match kept.as_ref().map(|k| k.get_item(&format!("tedi:took:{stage}"))) {
+		Some(Ok(Some(ms))) => ms.parse::<f64>().expect("kept as a number"),
+		Some(Ok(None)) | None => 0.0, // none before this one
+		Some(Err(e)) => panic!("reading a storage the browser gave: {e:?}"),
+	};
+	let left: f64 = stages
+		.into_iter()
+		.map(|(stage, spent, part)| match part {
+			Some(part) if part > 0.0 => spent * (1.0 - part) / part,
+			_ => (took(stage) - spent).max(spent / 2.0),
+		})
+		.sum();
+	((100.0 * now / (now + left)) as u64).min(99) // 100 is the view
+}
+
+/// What each stage of this load took, for the next to be guessed by.
+fn remember(took: [(&str, f64); 2]) {
+	let Ok(Some(kept)) = web_sys::window().expect("runs in a browser").local_storage() else {
+		return; // withheld by the browser: the next load is guessed by none
+	};
+	for (stage, ms) in took {
+		kept.set_item(&format!("tedi:took:{stage}"), &ms.to_string()).expect("a few bytes fit");
 	}
 }
 
@@ -1524,13 +1568,14 @@ async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
 	let mut pending = Vec::new(); // a line not all here yet
 	let began = performance.now();
 	let (mut drawn, mut next) = (began, began + 200.0);
-	let (mut at, mut done) = (HashMap::<u64, u64>::new(), HashSet::new());
+	let (mut at, mut done) = (HashMap::<u64, f64>::new(), HashSet::new()); // at: the part of each here so far
 	while let Some(chunk) = chunks.next().await {
 		pending.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
 		let end = pending.iter().rposition(|b| *b == b'\n').map_or(0, |at| at + 1); // no line ended in it
 		for line in pending.drain(..end).collect::<Vec<u8>>().split_inclusive(|b| *b == b'\n') {
 			let part: Part = serde_json::from_slice(line).map_err(|e| e.to_string())?;
-			loaded.add(&part);
+			let arrived = performance.now();
+			loaded.add(&part, arrived);
 			let came: Vec<IssueLink> = match &part {
 				Part::Read { cards, .. } => cards.iter().map(|c| c.link.clone()).collect(),
 				Part::Head { .. } | Part::Ranks(_) => Vec::new(),
@@ -1548,12 +1593,16 @@ async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
 				if !touched || done.contains(id) {
 					continue;
 				}
-				match need.percent(&loaded, &board) {
-					Some(percent) => _ = at.insert(*id, percent),
+				match need.part(&loaded, &board) {
+					Some(part) => _ = at.insert(*id, part),
 					None => {
+						if done.is_empty() {
+							let head = loaded.head.expect("a view's all here only after the head");
+							remember([("board", head - ctx.began), ("cards", arrived - head)]);
+						}
 						done.insert(*id);
 						let counted = matches!(need, Need::Cards(_)); // a card is a step of its own, however few they are
-						ready.extend(at.remove(id).map(|percent| (what.clone(), percent, counted)));
+						ready.extend(at.remove(id).map(|part| (what.clone(), shown(loaded.head, part, ctx.began, arrived), counted))); // as its bar was as this came
 					}
 				}
 			}

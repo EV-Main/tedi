@@ -126,6 +126,23 @@ fn a_page_kept_since_an_earlier_deploy_is_served_anew() {
 	assert!(response.ends_with("this deploy's page"), "{response}");
 }
 
+/// A proxy may hold a response's headers until its first byte: a page waits on this stream before it reads the board.
+#[test]
+fn a_change_stream_tells_its_board_to_be_read_at_once() {
+	let ctx = TestContext::build();
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+	let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+	stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+	write!(stream, "GET /api/changes HTTP/1.1\r\nHost: board\r\n\r\n").unwrap();
+	let mut said = Vec::new();
+	let mut chunk = [0; 1024];
+	while !String::from_utf8_lossy(&said).contains("Board") {
+		let n = stream.read(&mut chunk).unwrap_or_else(|e| panic!("{e}, having said {:?}", String::from_utf8_lossy(&said)));
+		assert!(n > 0, "closed, having said {:?}", String::from_utf8_lossy(&said));
+		said.extend_from_slice(&chunk[..n]);
+	}
+}
+
 #[test]
 fn a_delivery_for_a_repo_outside_watch_is_not_pulled() {
 	let ctx = TestContext::build();

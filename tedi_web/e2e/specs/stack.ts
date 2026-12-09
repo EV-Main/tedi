@@ -40,7 +40,7 @@ export default async function stack({ metadata }: FullConfig) {
 
   let next = 0;
   const proxy = http.createServer((req, res) => {
-    if (metadata.still && /^\/api\/changes/.test(req.url!)) return void res.writeHead(200, { "content-type": "text/event-stream" }).end();
+    if (metadata.still && /^\/api\/changes/.test(req.url!)) return void res.writeHead(200, { "content-type": "text/event-stream" }).end('data: "Board"\n\n'); // read once
     let viewer = /(?:^|; )viewer=([\w-]+)/.exec(req.headers.cookie ?? "")?.[1]; // a test's own has no library until it edits one
     const fresh = viewer === undefined;
     if (viewer === undefined) {
@@ -50,7 +50,6 @@ export default async function stack({ metadata }: FullConfig) {
     }
     const up = http.request({ port: SERVER, path: req.url, method: req.method, headers: { ...req.headers, "x-auth-user": `viewer-${viewer}` } }, (r) => {
       res.writeHead(r.statusCode!, { ...r.headers, ...(fresh ? { "set-cookie": `viewer=${viewer}; Path=/` } : {}) });
-      res.flushHeaders(); // the change stream is open before its first tick
       r.pipe(res);
     });
     up.on("error", () => res.destroy());

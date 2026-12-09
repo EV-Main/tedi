@@ -11,7 +11,16 @@ const reads = async (bar: Locator, percent: number) => {
   await expect(bar).toHaveText(`${percent}%`);
   await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
 };
-const share = (loaded: number, of: number) => Math.min(99, Math.floor((100 * loaded) / of));
+const percent = async (bar: Locator) => Number(await bar.getAttribute("aria-valuenow"));
+/** It goes on as time does, whatever comes. */
+const moves = async (bar: Locator) => {
+  const was = await percent(bar);
+  await expect.poll(() => percent(bar)).toBeGreaterThan(was);
+};
+const STAGES = ["page", "client", "start", "board", "cards"];
+/** What each stage of a load took the last time, in ms. */
+const before = (page: Page, took: Record<string, number>) =>
+  page.addInitScript((took) => Object.entries(took).forEach(([stage, ms]) => localStorage.setItem(`tedi:took:${stage}`, String(ms))), took);
 const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 
 type Held = { release(what: "client" | "board", pieces: number): void };
@@ -64,25 +73,41 @@ const release = (page: Page, what: "client" | "board", pieces: number) => page.e
 type Line = { ranks: boolean; bytes: number; repo?: string; holds?: "OpenIssues" | "ClosedIssues" | "PullRequests" };
 /** The board's lines, as the page is sent them. */
 const lines = async (page: Page) => (await page.waitForFunction(() => (window as never as { lines?: Line[] }).lines)).jsonValue() as Promise<Line[]>;
-/** How much of the lines `needed` is in the first `n`. */
-const part = (all: Line[], n: number, needed: (l: Line) => boolean) => share(sum(all.slice(0, n).filter(needed).map((l) => l.bytes)), sum(all.filter(needed).map((l) => l.bytes)));
 /** Where the last line of those `needed` is. */
 const last = (all: Line[], needed: (l: Line) => boolean) => all.findLastIndex(needed);
-const signIn = (page: Page) => page.request.get("/");
 
-test("before the client: the page's frame, and how much of the client is here", async ({ page, viewport }) => {
-  await signIn(page);
-  const client = Number((await page.request.get("/wasm/tedi_web_bg.wasm")).headers()["x-bytes"]);
+test("before the client: the page's frame, and how far the load is, going on while the client doesn't come", async ({ page, viewport }) => {
+  await before(page, { page: 50, client: 300, start: 100, board: 3000, cards: 300 });
+  await page.addInitScript(() => {
+    const seen: [boolean, number][] = [];
+    Object.assign(window, { seen });
+    setInterval(() => {
+      const bar = document.querySelector('[role="progressbar"]');
+      if (bar) seen.push([!!bar.closest('[data-testid="frame"]'), Number(bar.getAttribute("aria-valuenow"))]);
+    }, 5);
+  });
   await hold(page);
   await page.goto("/");
-  await reads(bars(page), 0);
   if (viewport!.width >= 768) await expect(page.getByTestId("frame").getByText("tedi")).toBeVisible();
-  for (const pieces of [1, 4, 7]) {
-    await release(page, "client", pieces);
-    await reads(bars(page), share(Math.floor((pieces * client) / 8), client));
-  }
+  await moves(bars(page));
+  await release(page, "client", 4);
+  await moves(bars(page));
   await release(page, "client", 8);
   await expect(page.getByTestId("frame")).toHaveCount(0);
+  await expect(bars(page).first()).toBeVisible();
+
+  const seen = (await page.evaluate(() => (window as never as { seen: [boolean, number][] }).seen)).filter(([, p]) => p < 99);
+  const handed = seen.findIndex(([framed]) => !framed);
+  expect(handed, "the frame's bar, then the view's").toBeGreaterThan(0);
+  expect(seen[handed][1], "the view's takes up where the frame's left off").toBeGreaterThanOrEqual(seen[handed - 1][1]);
+});
+
+test("each stage a load took is kept, for the next to be guessed by", async ({ page }) => {
+  await page.goto("/");
+  await expect(cards(page).first()).toBeVisible();
+  const took = await page.evaluate((stages) => stages.map((s) => Number(localStorage.getItem(`tedi:took:${s}`))), STAGES);
+  for (const ms of took) expect(ms).toBeGreaterThanOrEqual(0);
+  expect(sum(took)).toBeGreaterThan(0);
 });
 
 test.describe("what waits for the board is the views on screen, each for what it shows", () => {
@@ -90,18 +115,27 @@ test.describe("what waits for the board is the views on screen, each for what it
   const openIssues = (l: Line) => l.holds === "OpenIssues";
   const itsPrs = (l: Line) => l.holds === "PullRequests" && l.repo!.startsWith("service-arb/"); // the scope on screen
 
+  test("while the board is on its way, its bar goes on", async ({ page }) => {
+    await before(page, { page: 50, client: 300, start: 100, board: 3000, cards: 300 });
+    await hold(page);
+    await page.goto("/");
+    await release(page, "client", 8);
+    await moves(bars(tile(page)));
+    await moves(bars(tile(page)));
+  });
+
   test("the shelves, the search, the dock and a view's own toolbar are there with none of it, and work", async ({ page }) => {
     await hold(page);
     await page.goto("/");
     await release(page, "client", 8);
     await expect(shelf(page, "kanban")).toBeVisible();
     await expect(search(page)).toHaveValue(/is:pr/);
-    await reads(bars(tile(page)), 0);
+    await expect(bars(tile(page))).toBeVisible();
     const [t, b] = [(await tile(page).boundingBox())!, (await bars(tile(page)).boundingBox())!];
     expect(Math.abs(b.x + b.width / 2 - (t.x + t.width / 2))).toBeLessThan(2);
     await shelf(page, "Triage desk").click();
     await expect(search(page)).toHaveValue(/is:issue/);
-    await reads(bars(tile(page)), 0);
+    await expect(bars(tile(page))).toBeVisible();
     await page.getByRole("button", { name: "filter by repo" }).click();
     await expect(page.getByText("Counted once the view is here")).toBeVisible();
   });
@@ -110,7 +144,7 @@ test.describe("what waits for the board is the views on screen, each for what it
     await hold(page);
     await page.goto("/");
     await release(page, "client", 8);
-    await reads(bars(tile(page)), 0);
+    await expect(bars(tile(page))).toBeVisible();
     const heads = tile(page).locator(".cols .tl-tab");
     await expect(heads).not.toHaveCount(0);
     const covered = (e: Element) => {
@@ -132,10 +166,10 @@ test.describe("what waits for the board is the views on screen, each for what it
     expect(all.findIndex((l) => l.ranks), "ranked as soon as they are read").toBe(issues);
     for (const n of [0.4, 0.8].map((f) => Math.ceil(f * issues))) {
       await release(page, "board", n);
-      await reads(bars(tile(page)), part(all, n, openIssues));
+      await expect(bars(tile(page))).toBeVisible();
     }
     await release(page, "board", issues);
-    await reads(bars(tile(page)), 99);
+    await reads(bars(tile(page)), 99); // all of them here, their ranks not
     await release(page, "board", issues + 1);
     await expect(cards(tile(page)).first()).toBeVisible();
     await expect(bars(tile(page))).toHaveCount(0);
@@ -151,18 +185,19 @@ test.describe("what waits for the board is the views on screen, each for what it
     const end = last(all, itsPrs) + 1;
     for (let n = all.findIndex(itsPrs) + 1; n < end; n++) {
       await release(page, "board", n);
-      await reads(bars(tile(page)), part(all, n, itsPrs));
+      await expect(bars(tile(page))).toBeVisible();
     }
-    await page.waitForTimeout(250); // a shorter wait is none, whatever it read
+    await page.waitForTimeout(2000); // nothing coming, the rest is guessed to take longer: more than the 5% a percentage may be off by
+    const was = await percent(bars(tile(page)));
     const off = page.waitForRequest(/\/api\/off$/);
     await release(page, "board", end);
     await expect(cards(tile(page)).first()).toBeVisible();
     await expect(bars(tile(page))).toHaveCount(0);
 
-    // its last line was more than the 5% a percentage may be off by: the backend is told
-    const percent = part(all, end - 1, itsPrs);
-    expect(99 - percent).toBeGreaterThan(5);
-    expect((await off).postDataJSON()).toMatchObject({ what: "view Release checklist", percent });
+    const told = (await off).postDataJSON();
+    expect(told).toMatchObject({ what: "view Release checklist" });
+    expect(99 - told.percent).toBeGreaterThan(5);
+    expect(Math.abs(told.percent - was), "what its bar showed").toBeLessThanOrEqual(3);
     await expect.poll(() => readFileSync("/tmp/tedi-e2e-specs/server.log", "utf8")).toContain("a view's progress was off");
   });
 

@@ -168,6 +168,7 @@ pub fn refresh(headers: &HeaderMap) -> Result<()> {
 
 pub fn changes(headers: &HeaderMap) -> Result<ServerEvents<Tick>> {
 	let me = signed(headers)?;
+	let missed = futures::stream::iter([Ok(Tick::Board)]); // whatever changed before it was subscribed; and a proxy may hold the headers until a first byte
 	let ticks = tokio_stream::wrappers::BroadcastStream::new(CHANGES.subscribe()).flat_map(move |told| {
 		let ticks = match told {
 			Ok(Told::Board) => vec![Tick::Board],
@@ -176,7 +177,7 @@ pub fn changes(headers: &HeaderMap) -> Result<ServerEvents<Tick>> {
 		};
 		futures::stream::iter(ticks.into_iter().map(Ok))
 	});
-	Ok(ServerEvents::from_stream(ticks))
+	Ok(ServerEvents::from_stream(missed.chain(ticks)))
 }
 
 pub async fn setup(headers: &HeaderMap) -> Result<Setup> {

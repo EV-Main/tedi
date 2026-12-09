@@ -144,7 +144,20 @@ fn Loader(need: Need) -> Element {
 	if let Some(why) = &ctx.loading.read().failed {
 		return rsx! { Empty { glyph: Glyph::Alert, error: true, title: "The board didn't load", body: "{why}" } };
 	}
-	let percent = need.percent(&ctx.progress.read(), &ctx.board.read()).unwrap_or(99); // all here, and drawn with the next
+	let clock = web_sys::window().expect("runs in a browser").performance().expect("a browser's window has one");
+	let mut now = use_signal(|| clock.now());
+	use_future(move || {
+		let clock = clock.clone();
+		async move {
+			//LOOP the guess moves with time, whatever comes
+			loop {
+				gloo_timers::future::sleep(std::time::Duration::from_millis(50)).await;
+				now.set(clock.now());
+			}
+		}
+	});
+	let progress = ctx.progress.read();
+	let percent = need.part(&progress, &ctx.board.read()).map_or(99, |part| super::shown(progress.head, part, ctx.began, now())); // all here, and drawn with the next
 	rsx! {
 		div { class: "flex flex-1 flex-col items-center justify-center gap-8",
 			div { class: "hidden text-primary-ink [[data-mark]_&]:block", Logo { class: "block h-11" } }
