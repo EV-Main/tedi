@@ -2811,9 +2811,9 @@ dependencies = [
 
 [[package]]
 name = "ev_lib"
-version = "0.35.1"
+version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3af1368dbc70ae89eb52a0eae003a0ce273b6e08e88cf610a55860f3a8e90e9"
+checksum = "121898a74f8794049ca90f85568dd60d08a458c9e908e9a5e44315319af8f96a"
 dependencies = [
  "dioxus",
  "ev_lib_classes",
@@ -8525,9 +8525,9 @@ dependencies = [
 
 [[package]]
 name = "tilers"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "586adff22e05727c5e8e377ea4b37df5150d7ec46bf4de183cb3fd4892506e29"
+checksum = "e2e2cdf5c7417931c72b5f5ac52d0773e2644a33bb28b61f02a1d317047dcbde"
 dependencies = [
  "tilers_core",
  "tilers_dioxus",
@@ -8535,9 +8535,9 @@ dependencies = [
 
 [[package]]
 name = "tilers_core"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4fe905c103aed7163f56986414a30867900ba36bfe176cbf68c8f6645328832"
+checksum = "2a9a9b9be7994182bea4466ed09e973593467abf3e894402a0eeb09d522e22f3"
 dependencies = [
  "ev_lib",
  "serde",
@@ -8548,9 +8548,9 @@ dependencies = [
 
 [[package]]
 name = "tilers_dioxus"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2beb98141c02c25331939f769a1c06880467de8a5e766b8ed6f4e389eb513aa"
+checksum = "57d74efada4426221e9336829eeaa2791bea7c6105304d5e027ad2a85c53e99f"
 dependencies = [
  "dioxus",
  "tilers_core",

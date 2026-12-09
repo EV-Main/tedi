@@ -41,6 +41,21 @@ test("a format key is the one the layout sends, wherever it sits on the board", 
   await expect(field).toHaveValue("> loud");
 });
 
+test("Ctrl+K in the comment links its selection, and opens the palette anywhere else", async ({ page }) => {
+  const panel = await open(page, "isolate alerting mechanics");
+  const field = panel.locator("[data-composer] textarea");
+  const palette = page.getByPlaceholder("views, scopes, workspaces, issues…  (v: s: w: #)");
+  await field.fill("site");
+  await field.selectText();
+  await field.press("ControlOrMeta+k");
+  await expect(field).toHaveValue("[site](url)");
+  await expect(palette).toHaveCount(0);
+  await panel.getByRole("heading", { level: 2, name: "isolate alerting mechanics" }).click();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(palette).toBeVisible();
+  await expect(field).toHaveValue("[site](url)");
+});
+
 test("b b marks it blocked by an issue picked, and the other end shows it blocking", async ({ page }) => {
   const panel = await open(page, "isolate alerting mechanics");
   await panel.hover();

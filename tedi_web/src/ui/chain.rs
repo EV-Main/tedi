@@ -312,7 +312,7 @@ fn Leaves(at: Point, leaves: Vec<IssueLink>) -> Element {
 		for id in ids.iter().filter(|id| !on_dock.contains(id)) {
 			host(id);
 			let group = Group::new(api.mint_group_id(), id.clone());
-			api.place(group, api.cols().div_euclid(across), 1);
+			api.place(group, None, api.cols().div_euclid(across), 1);
 		}
 		if *placed.peek() != *wanted {
 			placed.set(wanted.clone());

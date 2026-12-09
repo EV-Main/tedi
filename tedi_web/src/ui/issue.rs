@@ -10,7 +10,7 @@ use std::{
 use dioxus::{core::spawn_forever, prelude::*, web::WebEventExt as _};
 use ev_lib::{
 	keymap::{Binding, Chord, Node, Trigger},
-	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, Spinner, Textarea, use_binding},
+	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, Spinner, Textarea, Where, use_binding},
 };
 use tedi_core::{
 	IssueLink, PrState, Review, Sprint, Status,
@@ -118,7 +118,7 @@ fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 					command: Leaf::new(label, move || summon(root, key)),
 				},
 			},
-			on,
+			on.then_some(Where::Root),
 		);
 	}
 	use_binding(
@@ -144,7 +144,7 @@ fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 				],
 			},
 		},
-		on,
+		on.then_some(Where::Root),
 	);
 	use_binding(
 		move || Binding {
@@ -166,7 +166,7 @@ fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 				}),
 			},
 		},
-		on,
+		on.then_some(Where::Root),
 	);
 }
 

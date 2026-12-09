@@ -533,13 +533,13 @@ impl Ctx {
 		let group = Group::new(api.mint_group_id(), id.clone());
 		let (cols, rows) = (api.cols(), api.rows());
 		match grid.cells.iter().enumerate().max_by_key(|(_, c)| c.w) {
-			None => api.place(group, cols, rows),
+			None => api.place(group, None, cols, rows),
 			Some((i, widest)) => {
 				let w = widest.w.div_euclid(2);
 				if widest.w > w {
 					api.resize(i, widest.w - w, widest.h);
 				}
-				api.place(group, w, widest.h);
+				api.place(group, None, w, widest.h);
 			}
 		}
 	}
@@ -554,11 +554,11 @@ impl Ctx {
 		let grid = serial::load(&api.save()).expect("a layout loads back from its own save");
 		let group = Group::new(api.mint_group_id(), id.clone());
 		match grid.cells.iter().enumerate().max_by_key(|(_, c)| c.w) {
-			None => api.place(group, api.cols(), api.rows()),
+			None => api.place(group, None, api.cols(), api.rows()),
 			Some((i, widest)) => {
 				let w = widest.w.div_euclid(2);
 				api.resize(i, widest.w - w, widest.h);
-				api.place(group, w, widest.h);
+				api.place(group, None, w, widest.h);
 			}
 		}
 	}
@@ -1670,7 +1670,7 @@ fn TileActions(tile: Tile) -> Element {
 						a.close(&active);
 						let (w, h) = size(&active);
 						let g = a.mint_group_id();
-						a.place(Group::new(g, active.clone()), w, h);
+						a.place(Group::new(g, active.clone()), None, w, h);
 					}
 				},
 			}

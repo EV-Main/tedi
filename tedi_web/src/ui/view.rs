@@ -391,7 +391,7 @@ fn Columns(view: View, groups: Groups, edit: Callback<ViewPart>) -> Element {
 		for group in groups.iter().filter(|g| !on_dock.contains(*g)) {
 			host(group);
 			let id = api.mint_group_id();
-			api.place(Group::new(id, PanelId(format!("col:{group}"))), 1, h); // at its least width: the row scrolls sideways past the view
+			api.place(Group::new(id, PanelId(format!("col:{group}"))), None, 1, h); // at its least width: the row scrolls sideways past the view
 		}
 		placed.set(groups);
 		if shown {

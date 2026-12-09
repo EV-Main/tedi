@@ -4,7 +4,7 @@
 use dioxus::prelude::*;
 use ev_lib::{
 	keymap::{Binding, Chord, Node, Trigger},
-	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, use_binding},
+	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, Where, use_binding},
 };
 use tilers::dioxus::{Band, PanelId};
 
@@ -184,7 +184,7 @@ pub(super) fn WorkspaceSelect() -> Element {
 					}),
 				},
 			},
-			true,
+			Some(Where::Root),
 		)
 	};
 	shortcut(chord("s", false), "workspace-save".into(), "Save the workspace".into(), Shortcut::Save);

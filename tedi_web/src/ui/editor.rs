@@ -4,6 +4,10 @@
 use std::ops::Range;
 
 use dioxus::{prelude::*, web::WebEventExt as _};
+use ev_lib::{
+	keymap::{Binding, Chord, Node, Trigger},
+	uikit_dioxus::{Leaf, Where, use_binding},
+};
 use strum::IntoEnumIterator as _;
 use wasm_bindgen::JsCast as _;
 
@@ -12,7 +16,8 @@ use super::{
 	issue::Markdown,
 };
 
-#[derive(Clone, Copy, PartialEq, strum::EnumIter)]
+#[derive(Clone, Copy, PartialEq, strum::EnumIter, strum::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 enum Format {
 	Heading,
 	Bold,
@@ -39,17 +44,38 @@ impl Format {
 		}
 	}
 
-	fn title(self) -> &'static str {
+	fn name(self) -> &'static str {
 		match self {
 			Format::Heading => "Heading",
-			Format::Bold => "Bold (Ctrl+B)",
-			Format::Italic => "Italic (Ctrl+I)",
-			Format::Quote => "Quote (Ctrl+>)",
-			Format::Code => "Code (Ctrl+E)",
-			Format::Link => "Link (Ctrl+K)",
-			Format::Bullets => "Unordered list (Ctrl+*)",
-			Format::Numbers => "Ordered list (Ctrl+&)",
+			Format::Bold => "Bold",
+			Format::Italic => "Italic",
+			Format::Quote => "Quote",
+			Format::Code => "Code",
+			Format::Link => "Link",
+			Format::Bullets => "Unordered list",
+			Format::Numbers => "Ordered list",
 			Format::Tasks => "Task list",
+		}
+	}
+
+	/// The key that applies it with Ctrl (⌘ on macOS).
+	fn key(self) -> Option<&'static str> {
+		match self {
+			Format::Bold => Some("b"),
+			Format::Italic => Some("i"),
+			Format::Quote => Some(">"),
+			Format::Code => Some("e"),
+			Format::Link => Some("k"),
+			Format::Bullets => Some("*"),
+			Format::Numbers => Some("&"),
+			Format::Heading | Format::Tasks => None,
+		}
+	}
+
+	fn title(self) -> String {
+		match self.key() {
+			Some(key) => format!("{} (Ctrl+{})", self.name(), key.to_uppercase()),
+			None => self.name().to_owned(),
 		}
 	}
 
@@ -181,10 +207,11 @@ pub(super) fn quote_into(area: &web_sys::HtmlTextAreaElement, text: &str) {
 /// it drops it.
 #[component]
 pub(super) fn Draft(text: String, #[props(default)] placeholder: String, oninput: EventHandler<String>, onsave: EventHandler<()>, ondrop: Option<EventHandler<()>>) -> Element {
-	let mut preview = use_signal(|| false);
+	let preview = use_signal(|| false);
 	let mut area = use_signal(|| None::<web_sys::HtmlTextAreaElement>);
 	let mut root = use_signal(|| None::<web_sys::Element>);
-	let mut toggle = move || {
+	let toggle = move || {
+		let mut preview = preview;
 		let to = !preview();
 		preview.set(to);
 		if !to && let Some(area) = area.peek().as_ref() {
@@ -196,6 +223,42 @@ pub(super) fn Draft(text: String, #[props(default)] placeholder: String, oninput
 			format(area, f);
 		}
 	};
+	let cmd = |key: &'static str| Trigger {
+		other: Chord {
+			key,
+			ctrl: true,
+			alt: false,
+			meta: false,
+		},
+		mac: Chord {
+			key,
+			ctrl: false,
+			alt: false,
+			meta: true,
+		},
+	};
+	let within = root().map(Where::Within);
+	let writing = within.clone().filter(|_| !preview());
+	for f in Format::iter() {
+		if let Some(key) = f.key() {
+			bind(cmd(key), format!("draft-{}", <&str>::from(f)), f.name(), move || apply(f), writing.clone());
+		}
+	}
+	bind(cmd("P"), "draft-preview".into(), "Write or preview", toggle, within.clone());
+	bind(cmd("Enter"), "draft-save".into(), "Save", move || onsave.call(()), within.clone());
+	bind(
+		Chord {
+			key: "Escape",
+			ctrl: false,
+			alt: false,
+			meta: false,
+		}
+		.into(),
+		"draft-drop".into(),
+		"Drop the edit",
+		move || ondrop.expect("bound only with one").call(()),
+		within.filter(|_| ondrop.is_some()),
+	);
 	rsx! {
 		div {
 			class: "flex flex-col rounded-[var(--control-radius)] border border-border focus-within:border-ring",
@@ -206,43 +269,6 @@ pub(super) fn Draft(text: String, #[props(default)] placeholder: String, oninput
 				let into = e.related_target().and_then(|n| n.dyn_into::<web_sys::Node>().ok());
 				if !into.is_some_and(|n| root.peek().as_ref().is_some_and(|r| r.contains(Some(&n)))) {
 					drop.call(());
-				}
-			},
-			onkeydown: move |e: KeyboardEvent| {
-				let cmd = e.modifiers().ctrl() || e.modifiers().meta();
-				let format = |f: Format| (!preview()).then_some(f);
-				let key = ev_lib::keymap::KeyInput::from(&e.as_web_event()).normalized();
-				let format = match (cmd, key.as_deref()) {
-					(true, Some("b")) => format(Format::Bold),
-					(true, Some("i")) => format(Format::Italic),
-					(true, Some("e")) => format(Format::Code),
-					(true, Some("k")) => format(Format::Link),
-					(true, Some("&")) => format(Format::Numbers),
-					(true, Some("*")) => format(Format::Bullets),
-					(true, Some(">")) => format(Format::Quote),
-					(true, Some("P")) => {
-						e.prevent_default();
-						mine(&e);
-						return toggle();
-					}
-					_ => None,
-				};
-				if let Some(f) = format {
-					e.prevent_default();
-					return apply(f);
-				}
-				match e.key() {
-					Key::Enter if cmd => {
-						e.prevent_default();
-						onsave.call(());
-					}
-					Key::Escape => {
-						if let Some(drop) = ondrop {
-							mine(&e);
-							drop.call(());
-						}
-					}
-					_ => {}
 				}
 			},
 			div { class: "flex h-8 shrink-0 items-end gap-0.5 border-b border-border-subtle px-1", onmousedown: keep_focus,
@@ -307,6 +333,20 @@ pub(super) fn Draft(text: String, #[props(default)] placeholder: String, oninput
 			}
 		}
 	}
+}
+
+/// A key of a draft's, held `at` its element.
+fn bind(on: Trigger, id: String, label: &'static str, run: impl Fn() + Clone + 'static, at: Option<Where>) {
+	use_binding(
+		move || Binding {
+			on,
+			node: Node::Run {
+				id: id.clone(),
+				command: Leaf::new(label, run.clone()),
+			},
+		},
+		at,
+	);
 }
 
 /// Keeps a key off the window's listeners (the tiles'): the field it was aimed at is gone by the time they ask.
