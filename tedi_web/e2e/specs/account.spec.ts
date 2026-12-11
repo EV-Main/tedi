@@ -2,6 +2,15 @@ import { expect, test } from "@playwright/test";
 
 test.skip(({ viewport }) => viewport!.width < 768, "the shelves are behind a sheet");
 
+test("the account menu opens on screen, naming the GitHub it is connected as and offering another", async ({ page }) => {
+  await page.goto("/");
+  await page.locator("aside").getByRole("button", { name: "Account" }).click();
+  await expect(page.getByText("Connected as @mock_user")).toBeInViewport();
+  const other = page.getByRole("menuitem", { name: "Switch account" });
+  await expect(other).toBeInViewport();
+  await expect(other).toHaveAttribute("href", /\/auth\/login\/github$/);
+});
+
 test("a viewer's GitHub is whom they signed in as: what it reaches is theirs, and goes when they sign out", async ({ page }) => {
   await page.goto("/");
   const account = page.locator("aside").getByRole("button", { name: "Account" });

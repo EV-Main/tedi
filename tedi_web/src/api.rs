@@ -855,6 +855,12 @@ pub async fn edit(link: IssueLink, edits: Vec<FieldEdit>) -> Result<Edited, Serv
 	crate::server::edit(&headers, link, edits).await.map_err(failed)
 }
 
+/// `link`'s tree as GitHub holds it, over a stored one that may not parse; then closed as `close` when given.
+#[post("/api/reset", headers: HeaderMap)]
+pub async fn reset(link: IssueLink, close: Option<String>) -> Result<Edited, ServerFnError> {
+	crate::server::reset(&headers, link, close).await.map_err(failed)
+}
+
 /// `link`'s card to `to` of `workflow`, moved from `seen` (`None`: wherever it sits): each bucket it enters runs its hooks.
 #[post("/api/move", headers: HeaderMap)]
 pub async fn move_card(link: IssueLink, workflow: String, to: State, seen: Option<State>) -> Result<Edited, ServerFnError> {

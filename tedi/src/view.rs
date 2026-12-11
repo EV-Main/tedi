@@ -25,8 +25,8 @@ pub async fn view_command(settings: &LiveSettings, args: ViewArgs, mode: SyncMod
 		States::Here(config) => {
 			let workflows = config.workflows()?;
 			let board = board::load(&Reach::All, &workflows.trees).await?;
-			for (path, e) in &board.unreadable {
-				eprintln!("unreadable, left out: {}: {}", path.display(), e.lines().next().unwrap_or_default());
+			for u in &board.unreadable {
+				eprintln!("unreadable, left out: {}: {}", u.path.display(), u.why.lines().next().unwrap_or_default());
 			}
 			let me = tedi_task_operations::current_user::get();
 			board::listing(&board, query, &args.group, &workflows.trees, me.as_deref())?

@@ -1,7 +1,7 @@
 //! The viewer's account: who signed in, their GitHub, and what of it is stored for them.
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::AccountMenu;
+use ev_lib::uikit_dioxus::{AccountMenu, AccountMenuLabels};
 
 use super::{Ctx, card::ago, route::base};
 use crate::api::{self, Account, Outcome};
@@ -17,8 +17,12 @@ pub(super) fn AccountChip() -> Element {
 		None => rsx! { span { class: "text-body-s text-ink-soft", "…" } },
 		Some(Err(e)) => rsx! { span { class: "text-body-s text-accent-error", title: "{e}", "account unavailable" } },
 		Some(Ok(Account { view, scopes })) => rsx! {
+			// shortcut: AccountMenu takes no side, so its content is put above its trigger from outside; until ev_lib's does
+			div { class: "[&_[data-slot=dropdown-menu-content]]:top-auto [&_[data-slot=dropdown-menu-content]]:bottom-full [&_[data-slot=dropdown-menu-content]]:mt-0 [&_[data-slot=dropdown-menu-content]]:mb-1 [&_[data-slot=dropdown-menu-content]]:right-auto [&_[data-slot=dropdown-menu-content]]:left-0 relative",
 			AccountMenu {
 				account: view.clone(),
+				switch_href: format!("{}/auth/login/github", base()),
+				labels: AccountMenuLabels { manage_connection: "Add orgs or your own repos on {provider}".into(), ..Default::default() },
 				on_sign_out: move |()| sign_out(),
 				groups: (!scopes.is_empty()).then(|| rsx! {
 					div { role: "group", aria_label: "Reached", class: "flex flex-col gap-0.5 px-2 py-1",
@@ -33,6 +37,7 @@ pub(super) fn AccountChip() -> Element {
 						}
 					}
 				}),
+			}
 			}
 		},
 	}

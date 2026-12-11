@@ -180,20 +180,8 @@ pub async fn open_command(args: OpenArgs, mode: SyncMode, mock: Option<MockType>
 		let issue = if existing_path.is_some() && args.reset {
 			// Reset mode: skip parsing local file entirely, fetch fresh from remote
 			println!("Resetting to remote state...");
-			let url = format!("https://github.com/{owner}/{repo}/issues/{issue_number}");
-			let link = IssueLink::parse(&url).expect("valid URL");
-			let source = RemoteSource::build(link, None);
-			let mut issue = Issue::load(source).await?;
-
-			// Overwrite local with remote
-			let store = crate::local::lock_store().await?;
-			<Issue as Sink<LocalFs>>::sink(&mut issue, None).await?;
-			<Issue as Sink<Consensus>>::sink(&mut issue, None).await?;
-			drop(store);
-
-			crate::conflict_resolve::discard_conflicts(issue.full_index())?;
-
-			issue
+			let link = IssueLink::in_project(RepoInfo::new(&owner, &repo), issue_number);
+			crate::board::reset(&crate::reach::Reach::All.issue(link)?).await?
 		} else if let Some(path) = existing_path {
 			// File exists locally - proceed with unified sync (like --pull)
 			println!("Found existing local file, will sync with remote...");

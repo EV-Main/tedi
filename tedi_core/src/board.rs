@@ -173,12 +173,21 @@ pub struct Listing {
 	pub pull_requests: usize,
 }
 
+/// A stored issue tree that doesn't parse.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Unreadable {
+	pub path: PathBuf,
+	/// Its root's, once on GitHub: what it is reset to and closed through.
+	pub link: Option<IssueLink>,
+	pub why: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Board {
 	pub cards: Vec<Card>,
 	pub targets: Vec<Target>,
-	/// Stored issues that don't parse, with why: shown beside the board, not hidden by it.
-	pub unreadable: Vec<(PathBuf, String)>,
+	/// Shown beside the board, not hidden by it.
+	pub unreadable: Vec<Unreadable>,
 	/// Per `owner/repo`, its labels' colours as last read from GitHub; a label missing here is uncoloured.
 	pub colors: BTreeMap<String, BTreeMap<String, crate::labels::Color>>,
 	/// Per `owner/repo`, the logins its issues can be assigned to, as last read from GitHub.
@@ -283,7 +292,7 @@ pub enum Part {
 		source: Source,
 		bytes: u64,
 		cards: Vec<Card>,
-		unreadable: Vec<(PathBuf, String)>,
+		unreadable: Vec<Unreadable>,
 	},
 	/// Of the open issues, which decide them together.
 	Ranks(BTreeMap<String, Rank>),

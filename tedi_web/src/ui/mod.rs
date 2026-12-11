@@ -1024,8 +1024,6 @@ fn workspace_named(setup: &Option<Setup>, library: &Option<Library>, unsaved: &[
 #[derive(Clone, Debug, PartialEq)]
 enum Modal {
 	Scope(Editing),
-	/// The stored issues the board couldn't read, and why.
-	Unreadable,
 	/// The keys, the dock's and the board's.
 	Help,
 	/// The viewer's object as a pull request on the team's config.
@@ -1708,23 +1706,6 @@ fn Modals() -> Element {
 						}
 					}
 				},
-				Some(Modal::Unreadable) => {
-					let board = ctx.board.read();
-					let files = board.unreadable.clone();
-					rsx! {
-						Dialog { open: true, on_open_change: close,
-							DialogContent { class: "max-h-[80vh] overflow-y-auto sm:max-w-4xl",
-								DialogHeader { DialogTitle { "Stored issues that don't parse" } }
-								for (path , why) in files {
-									div { key: "{path.display()}", class: "flex flex-col gap-1 border-t pt-2",
-										code { class: "break-all text-xs", "{path.display()}" }
-										pre { class: "min-w-0 overflow-x-auto whitespace-pre text-xs text-ink-soft", "{plain(&why)}" }
-									}
-								}
-							}
-						}
-					}
-				}
 			}
 		}
 	}

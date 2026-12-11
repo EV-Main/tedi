@@ -27,6 +27,7 @@ stand-in GitHub as a viewer of its own, with `libraries/04-workspace.json`. The 
 ## Layout
 
 - `serve.sh`: builds, seeds and serves; `shoot.sh` and the specs run it.
+- `seed.sh` overwrites ev-main/gitops#3's stored file with what no issue parses as: the sidebar footer's one unreadable issue.
 - `seed/state.json`: the GitHub mock's state (issues, labels, assignees, `blocked by`, linked and listed PRs, sprint milestones, whose tokens see what).
 - `seed/positions.json`: what the mock cannot hold, written into the store after `tedi --mock pull`: kanban / pull_requests
   states (`.states.json`) and label colours (`.meta.json`).
@@ -46,4 +47,3 @@ stand-in GitHub as a viewer of its own, with `libraries/04-workspace.json`. The 
 - Viewer is `mock_user` (hardcoded in the mock), so `assignee:@me` matches nothing and Figma's "VT" avatar is a seeded `valeratrades` assignee.
 - Viewer scope `core` is top-level in the library; Figma nests it under EV.
 - Figma's own data is inconsistent across frames (Triage query names two buckets but shows four; PR #70 in ev-main appears under a service-arb scope; i:6 on every row of 03): 01 is followed.
-- "1 issue doesn't parse": a broken file is seeded in ev-main/gitops; the current UI does not show it.

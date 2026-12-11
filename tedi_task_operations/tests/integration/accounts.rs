@@ -17,8 +17,8 @@ const TEAM: &str = "https://github.com/o/r/issues/1";
 const PRIVATE: &str = "https://github.com/alice/priv/issues/1";
 
 /// Those that name an issue, a repo or a milestone: refused outright, not answered emptily.
-const REFUSED: [&str; 8] = [
-	"/api/edit", "/api/move", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve",
+const REFUSED: [&str; 9] = [
+	"/api/edit", "/api/move", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve", "/api/reset",
 ];
 
 /// Sends ticks that say nothing, for as long as it is listened to.
@@ -110,6 +110,7 @@ fn attempts() -> Vec<(&'static str, &'static str, Option<Value>)> {
 		("POST", "/api/review", Some(json!({ "link": link, "reviewer": "bob", "on": true }))),
 		("POST", "/api/conflict", Some(json!({ "link": link }))),
 		("POST", "/api/resolve", Some(json!({ "link": link, "resolution": "x" }))),
+		("POST", "/api/reset", Some(json!({ "link": link, "close": "x" }))),
 		("GET", "/api/account", None),
 		("GET", "/api/library", None),
 		("POST", "/api/library/edit", Some(json!({ "edit": { "Open": "ws 1" } }))),

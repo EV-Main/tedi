@@ -28,7 +28,7 @@ use tedi_core::{
 	IssueLink, MilestoneLink, RepoInfo,
 	board::{Answer, Board, GroupBy, Hit, Holds, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
 	chain::Orgs,
-	conflict::{CommentEdit, Conflict, Edited, FieldEdit},
+	conflict::{CommentEdit, Conflict, Edited, Field, FieldEdit},
 	workflow::{State, Workflow},
 };
 use tedi_task_operations::{
@@ -327,6 +327,26 @@ pub async fn pending_conflict(headers: &HeaderMap, link: IssueLink) -> Result<Op
 	let caller = Caller::of(headers).await?;
 	let link = caller.reach.issue(link)?;
 	caller.act(pending(&link)).await
+}
+
+/// `link`'s tree as GitHub holds it, over what is stored of it; then closed as `close` (a state's checkbox) when given.
+pub async fn reset(headers: &HeaderMap, link: IssueLink, close: Option<String>) -> Result<Edited> {
+	let caller = Caller::of(headers).await?;
+	let link = caller.reach.issue(link)?;
+	let reset = caller
+		.act(async {
+			let issue = tedi_task_operations::board::reset(&link).await?;
+			let Some(new) = close else { return Ok(()) };
+			let edit = FieldEdit {
+				field: Field::State,
+				seen: Field::State.read(&issue),
+				new,
+			};
+			tedi_task_operations::board::edit(&link, vec![edit], settings().mode).await
+		})
+		.await;
+	changed().await; // a failed close still reset it
+	refused(reset)
 }
 
 pub async fn resolve(headers: &HeaderMap, link: IssueLink, resolution: String) -> Result<Option<String>> {

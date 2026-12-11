@@ -18,11 +18,13 @@ use crate::{
 	Issue, IssueIndex, IssueLink, IssueSelector, LazyIssue, Milestone, MilestoneLink, RepoInfo, Status, TaskView,
 	conflict_resolve::{FieldEdit, check_for_existing_conflict},
 	labels::Scheme,
-	local::{FsReader, GitReader, Local, LocalError, LocalIssueSource, LocalPath, ProjectMeta, States, lock_store},
+	local::{Consensus, FsReader, GitReader, Local, LocalError, LocalFs, LocalIssueSource, LocalPath, ProjectMeta, States, lock_store},
 	open_interactions::{BodyWrite, MergeMode, MilestoneModifier, Modifier, Pull, SyncMode, SyncOptions, modify_and_sync_issue, modify_and_sync_milestone},
 	pull::pull_milestones,
 	rank::{Task, rank},
 	reach::{Reach, Reached},
+	remote::RemoteSource,
+	sink::Sink,
 	workflow::Rejected,
 };
 
@@ -173,6 +175,17 @@ pub async fn edit(link: &Reached<IssueLink>, edits: Vec<FieldEdit>, mode: SyncMo
 	let source = LocalIssueSource::<FsReader>::build(LocalPath::new(stored_index(link)?)).await?;
 	modify_and_sync_issue(Issue::load(source).await?, mode, Modifier::Field { edits }, SyncOptions::default()).await?;
 	Ok(())
+}
+
+/// `link`'s tree as GitHub holds it, over whatever is stored of it, parsing or not.
+pub async fn reset(link: &Reached<IssueLink>) -> Result<Issue> {
+	let mut issue = Issue::load(RemoteSource::build((**link).clone(), None)).await?;
+	let store = lock_store().await?;
+	<Issue as Sink<LocalFs>>::sink(&mut issue, None).await?;
+	<Issue as Sink<Consensus>>::sink(&mut issue, None).await?;
+	drop(store);
+	crate::conflict_resolve::discard_conflicts(issue.full_index())?;
+	Ok(issue)
 }
 
 /// The clash file waiting on `link`'s line, once every file already freed of its markers has landed.
@@ -342,7 +355,14 @@ impl<'a> Reading<'a> {
 			};
 			match loaded {
 				Ok((issue, conflicted)) => card_tree(&issue, None, conflicted, states, self.trees, &mut cards)?,
-				Err(e) => unreadable.push((path.clone(), e.to_string())),
+				Err(e) => unreadable.push(Unreadable {
+					path: path.clone(),
+					link: match index.index().first() {
+						Some(IssueSelector::GitId(n)) => Some(IssueLink::in_project(unit.repo, *n)),
+						_ => None, // never on GitHub
+					},
+					why: e.to_string(),
+				}),
 			}
 		}
 		let mut open = self.open.lock().expect("nothing panics holding it");

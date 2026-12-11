@@ -118,11 +118,17 @@ pub(super) fn MenuItem(selected: bool, label: String, #[props(default)] meta: St
 	}
 }
 
+/// Where a menu opening downward would run past the window's bottom.
+fn lower_half() -> f64 {
+	let window = web_sys::window().expect("a browser window");
+	window.inner_height().expect("a window has a height").as_f64().expect("a height is a number") / 2.
+}
+
 /// A button whose menu opens over everything: inside a tile's header (which clips what overflows it) a
 /// menu anchored in place would be cut off.
 #[component]
 pub(super) fn Menu(glyph: Glyph, title: String, children: Element) -> Element {
-	let mut at = use_signal(|| None::<(f64, f64)>);
+	let mut at = use_signal(|| None::<(f64, f64, f64)>); // right, top, bottom
 	let mut origin = use_signal(|| None::<(f64, f64)>); // what `fixed` is fixed to: inside a popover, the popover
 	let mut node = use_signal(|| None::<std::rc::Rc<MountedData>>);
 	rsx! {
@@ -136,11 +142,11 @@ pub(super) fn Menu(glyph: Glyph, title: String, children: Element) -> Element {
 				e.stop_propagation();
 				let n = node.peek().clone().expect("clicked, so mounted");
 				let r = n.get_client_rect().await.expect("a mounted button has a rect");
-				at.set(Some((r.max_x(), r.max_y())));
+				at.set(Some((r.max_x(), r.min_y(), r.max_y())));
 			},
 			Icon { glyph }
 		}
-		if let Some((right, bottom)) = at() {
+		if let Some((right, top, bottom)) = at() {
 			div {
 				class: "fixed inset-0 z-[120]",
 				onmounted: move |e| async move {
@@ -152,7 +158,7 @@ pub(super) fn Menu(glyph: Glyph, title: String, children: Element) -> Element {
 			if let Some((x, y)) = origin() {
 				div {
 					class: "fixed z-[121] flex w-60 flex-col gap-0.5 rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
-					style: "left: {(right - 240.).max(4.) - x}px; top: {bottom + 4. - y}px",
+					style: if bottom > lower_half() { format!("left: {}px; top: {}px; transform: translateY(-100%)", (right - 240.).max(4.) - x, top - 4. - y) } else { format!("left: {}px; top: {}px", (right - 240.).max(4.) - x, bottom + 4. - y) },
 					onclick: move |_| at.set(None),
 					{children}
 				}

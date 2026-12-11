@@ -3,7 +3,7 @@
 
 use dioxus::prelude::*;
 use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger, Sheet, SheetContent};
-use tedi_core::board::Slice;
+use tedi_core::{IssueLink, board::Slice, conflict::Edited};
 use tilers::dioxus::{Band, PanelId};
 
 use super::{
@@ -11,15 +11,16 @@ use super::{
 	card::{Avatar, Faces},
 	filter,
 	icons::{Glyph, Icon},
-	kit::{IconBtn, Kbd},
+	kit::{IconBtn, Kbd, Menu, MenuItem},
 	library::{NameForm, fork},
 	route::Go as Link,
 	sprint_panel,
+	toast::Tone,
 	toolbar::{FieldsMenu, Keep},
 	view::{count, outcome},
 	workspace,
 };
-use crate::api::{Access, Item, Joined, LibraryEdit, Origin, Shelf, Workspace};
+use crate::api::{self, Access, Item, Joined, LibraryEdit, Origin, Shelf, Workspace};
 
 /// The shelves; on a phone the same in a sheet behind ☰.
 #[component]
@@ -160,19 +161,65 @@ fn Shelves() -> Element {
 			}
 			div { class: "flex h-9 shrink-0 items-center gap-2 border-t border-border-subtle px-2 pt-1",
 				if unreadable > 0 {
-					button {
-						r#type: "button",
-						class: "inline-flex h-[22px] items-center gap-1 rounded-[var(--control-radius)] border border-chip-warn-border px-1.5 text-caption text-accent-warn hover:bg-hover",
-						onclick: move |e: MouseEvent| { e.stop_propagation(); let mut m = ctx.modal; m.set(Some(Modal::Unreadable)); },
-						Icon { glyph: Glyph::Alert, class: "size-3" }
-						if unreadable == 1 { "1 issue doesn't parse" } else { "{unreadable} issues don't parse" }
-					}
+					Unreadable {}
 				}
 				div { class: "flex-1" }
 				if setup.accounts {
 					super::account::AccountChip {}
 				} else if let Some(me) = me {
 					Avatar { login: me }
+				}
+			}
+		}
+	}
+}
+
+/// The stored issues that don't parse, over the chip counting them: each reset to what GitHub holds, or closed there.
+#[component]
+fn Unreadable() -> Element {
+	let ctx = use_context::<Ctx>();
+	let mut open = use_signal(|| false);
+	let files = ctx.board.read().unreadable.clone();
+	let n = files.len();
+	let mend = move |link: IssueLink, close: Option<&'static str>| {
+		spawn(async move {
+			let key = format!("unreadable:{link}");
+			let done = if close.is_some() { "Closed on GitHub" } else { "Reset to GitHub's" };
+			match api::reset(link, close.map(String::from)).await {
+				Ok(Edited::Landed) => ctx.say(key, Tone::Success, done, None),
+				Ok(Edited::Rejected(why)) => ctx.say(key, Tone::Error, format!("Reset, not closed: {why}"), None),
+				Ok(Edited::Conflict(_)) => ctx.say(key, Tone::Warn, "Reset, not closed: it changed on GitHub meanwhile", None),
+				Err(e) => ctx.say(key, Tone::Error, e.to_string(), None),
+			}
+		});
+	};
+	rsx! {
+		Popover { open: open(), on_open_change: move |v| open.set(v),
+			PopoverTrigger { class: "inline-flex h-[22px] items-center gap-1 rounded-[var(--control-radius)] border border-chip-warn-border px-1.5 text-caption text-accent-warn hover:bg-hover",
+				Icon { glyph: Glyph::Alert, class: "size-3" }
+				if n == 1 { "1 issue doesn't parse" } else { "{n} issues don't parse" }
+			}
+			PopoverContent { align: "start", role: "dialog", class: "top-auto bottom-full mt-0 mb-1 flex max-h-[70vh] w-[min(640px,calc(100vw-16px))] flex-col gap-1 overflow-y-auto rounded-[var(--radius)] border border-border bg-popover p-2 text-ink",
+				span { class: "px-1 text-overline text-ink-soft", "Stored issues that don't parse" }
+				for u in files {
+					div { key: "{u.path.display()}", class: "flex flex-col gap-1 border-t border-border-subtle pt-1.5",
+						div { class: "flex items-center gap-2",
+							span { class: "min-w-0 flex-1 truncate text-mono-s text-ink", title: "{u.path.display()}",
+								match &u.link {
+									Some(link) => format!("{}#{}", link.project(), link.number()),
+									None => u.path.file_name().expect("an issue file has a name").to_string_lossy().into_owned(),
+								}
+							}
+							if let Some(link) = u.link.clone() {
+								Menu { glyph: Glyph::More, title: "Mend {link.project()}#{link.number()}",
+									MenuItem { selected: false, glyph: Glyph::Revert, label: "Reset to GitHub's", onclick: { let link = link.clone(); move |_| mend(link.clone(), None) } }
+									MenuItem { selected: false, glyph: Glyph::Check, label: "Close as done", onclick: { let link = link.clone(); move |_| mend(link.clone(), Some("x")) } }
+									MenuItem { selected: false, glyph: Glyph::X, label: "Close as not planned", onclick: move |_| mend(link.clone(), Some("-")) }
+								}
+							}
+						}
+						pre { class: "max-h-40 min-w-0 overflow-auto whitespace-pre text-mono-s text-ink-soft", "{super::plain(&u.why)}" }
+					}
 				}
 			}
 		}
