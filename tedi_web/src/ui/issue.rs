@@ -3,30 +3,30 @@
 //! only shows it, its reviewers aside.
 
 use std::{
-	collections::BTreeSet,
+	collections::{BTreeMap, BTreeSet},
 	sync::atomic::{AtomicU64, Ordering},
 };
 
 use dioxus::{core::spawn_forever, prelude::*, web::WebEventExt as _};
 use ev_lib::{
 	keymap::{Binding, Chord, Node, Trigger},
-	uikit_dioxus::{Leaf, Popover, PopoverContent, PopoverTrigger, Spinner, Textarea, Where, use_binding},
+	uikit_dioxus::{Dialog, DialogContent, DialogHeader, DialogTitle, Leaf, Popover, PopoverContent, PopoverTrigger, Spinner, Textarea, Where, use_binding},
 };
 use tedi_core::{
-	IssueLink, PrState, Review, Sprint, Status,
-	board::{Card, Said, Shown, Target},
+	IssueLink, PrState, RepoInfo, Review, Sprint, Status,
+	board::{Card, Query, Said, Shown, Target},
 	chain::Point,
 	conflict::{CommentEdit, Conflict, Field as EditedField, FieldEdit, list, sides},
-	labels::{Color, Scheme},
+	labels::{Color, check},
 };
 use wasm_bindgen::JsCast as _;
 
 use super::{
 	Ctx,
-	card::{Avatar, CardView, Field, KindIcon, ago},
+	card::{Avatar, CardView, Chip, KindIcon, Tone, ago},
 	editor::{Draft, keep_focus, mine, quote_into},
 	icons::{Glyph, Icon},
-	kit::{Btn, IconBtn, Menu, MenuItem, Picker, Style},
+	kit::{Btn, IconBtn, Kbd, Menu, MenuItem, Picker, Style},
 	route::Go,
 };
 use crate::api;
@@ -98,7 +98,8 @@ fn Opened(link: IssueLink) -> Element {
 	}
 }
 
-/// GitHub's keys on an issue: each opens a menu of its sidebar, `r` quotes what is selected into a comment.
+/// GitHub's keys on an issue: each opens a menu of its sidebar (⌥⇧P and `m` the same one), `r` quotes what is selected
+/// into a comment.
 fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 	let chord = |key: &'static str| -> Trigger {
 		Chord {
@@ -109,7 +110,7 @@ fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 		}
 		.into()
 	};
-	for (key, id, label) in [("a", "issue-assignees", "Assignees"), ("l", "issue-labels", "Labels"), ("m", "issue-milestones", "Milestones")] {
+	for (key, id, label) in [("a", "issue-assignees", "Assignees"), ("l", "issue-labels", "Labels"), ("m", "issue-milestones", "Set milestone")] {
 		use_binding(
 			move || Binding {
 				on: chord(key),
@@ -141,7 +142,30 @@ fn hotkeys(root: Signal<Option<web_sys::Element>>, on: bool) {
 							command: Leaf::new("Mark as blocking", move || summon(root, "b x")),
 						},
 					},
+					Binding {
+						on: chord("r"),
+						node: Node::Run {
+							id: "issue-related".into(),
+							command: Leaf::new("Add relates to", move || summon(root, "b r")),
+						},
+					},
 				],
+			},
+		},
+		on.then_some(Where::Root),
+	);
+	use_binding(
+		move || Binding {
+			on: Chord {
+				key: "P",
+				ctrl: false,
+				alt: true,
+				meta: false,
+			}
+			.into(),
+			node: Node::Run {
+				id: "issue-parent".into(),
+				command: Leaf::new("Add parent", move || summon(root, "m")),
 			},
 		},
 		on.then_some(Where::Root),
@@ -319,6 +343,7 @@ fn Sidebar(card: Card) -> Element {
 				text: a.clone(),
 				meta: if ctx.me().as_ref() == Some(a) { "you".into() } else { String::new() },
 				group: None,
+				alone: false,
 				mark: Mark::Face,
 			})
 			.collect()
@@ -338,13 +363,12 @@ fn Sidebar(card: Card) -> Element {
 	};
 	rsx! {
 		if let Some(pr) = card.pr.clone() {
-			Section { label: "author", Person { login: pr.author.clone() } }
+			Section { head: rsx! { "author" }, Person { login: pr.author.clone() } }
 			Section {
-				label: "reviewers",
-				action: rsx! {
+				head: rsx! {
 					Chooser {
+						label: "reviewers",
 						title: "Request reviews",
-						glyph: Glyph::Plus,
 						choices: faces(&pr.requested).into_iter().filter(|c| c.value != pr.author).collect::<Vec<_>>(),
 						picked: pr.requested.clone(),
 						onpick: {
@@ -374,9 +398,8 @@ fn Sidebar(card: Card) -> Element {
 		}
 		if editable {
 			Section {
-				label: "assignees",
-				action: rsx! {
-					Chooser { title: "Assign", glyph: Glyph::Plus, hotkey: "a", choices: faces(&card.assignees), picked: card.assignees.clone(), onpick: { let assign = assign.clone(); move |(seen, new)| assign(seen, new) } }
+				head: rsx! {
+					Chooser { label: "assignees", title: "Assign", hotkey: "a", choices: faces(&card.assignees), picked: card.assignees.clone(), onpick: { let assign = assign.clone(); move |(seen, new)| assign(seen, new) } }
 				},
 				for a in card.assignees.clone() { Person { key: "{a}", login: a } }
 				if card.assignees.is_empty() {
@@ -389,25 +412,26 @@ fn Sidebar(card: Card) -> Element {
 					}
 				}
 			}
-			Section { label: "labels", action: rsx! { Labels { card: card.clone() } },
-				Field { card: card.clone(), shown: Shown::Type }
-				Field { card: card.clone(), shown: Shown::Labels }
+			Labels {
+				colors: board.colors.get(&home.to_string()).cloned().unwrap_or_default(), // a repo no pull read them of yet
+				held: card.labels.clone(),
+				onpick: { let link = link.clone(); move |(seen, new): (Vec<String>, Vec<String>)| ctx.edit(link.clone(), vec![FieldEdit { field: EditedField::Labels, seen: list(&seen), new: list(&new) }]) },
 			}
-			Section { label: "importance", Field { card: card.clone(), shown: Shown::Importance } }
-			Section { label: "hours", Field { card: card.clone(), shown: Shown::Hours } }
-			Milestones { card: card.clone() }
+			Parents {
+				link: link.clone(),
+				repo: home,
+				picked: card.parent.iter().map(ToString::to_string).chain(board.targets.iter().filter(|t| t.hosts(&link)).map(|t| t.link.as_str().to_string())).collect::<Vec<_>>(),
+				onpick: { let link = link.clone(); move |picked| reparent(ctx, &link, picked) },
+			}
 		} else {
-			Section { label: "assignees",
+			Section { head: rsx! { "assignees" },
 				for a in card.assignees.clone() { Person { key: "{a}", login: a } }
 				if card.assignees.is_empty() { None_ { "no one" } }
 			}
-			Section { label: "labels",
-				Field { card: card.clone(), shown: Shown::Type }
-				Field { card: card.clone(), shown: Shown::Labels }
-			}
+			Labels { colors: board.colors.get(&home.to_string()).cloned().unwrap_or_default(), held: card.labels.clone() }
 		}
 		if let Some(pr) = card.pr.as_ref().filter(|pr| !pr.closes.is_empty()) {
-			Section { label: "closes",
+			Section { head: rsx! { "closes" },
 				for issue in pr.closes.clone() {
 					Go { key: "{issue}", to: ctx.at.read().with_issue(&issue), class: "text-body text-accent-info-ink hover:underline", "{issue.shorthand(home)}" }
 				}
@@ -416,12 +440,12 @@ fn Sidebar(card: Card) -> Element {
 		if editable {
 			Relationships { card: card.clone() }
 		} else if !card.blocked_by.is_empty() {
-			Section { label: "blocked by",
-				for b in card.blocked_by.clone() { Related { key: "{b}", home, link: b, unlink: None } }
+			Section { head: rsx! { "blocked by" },
+				for b in card.blocked_by.clone() { Related { key: "{b}", home, link: b, blocks: true, unlink: None } }
 			}
 		}
 		if !card.prs.is_empty() {
-			Section { label: "development",
+			Section { head: rsx! { "development" },
 				for pr in card.prs.iter() {
 					a { key: "{pr.url}", class: "flex items-center gap-1 text-body text-accent-info-ink hover:underline", href: "{pr.url}", target: "_blank",
 						Icon { glyph: Glyph::Pr, class: "size-3" }
@@ -431,12 +455,13 @@ fn Sidebar(card: Card) -> Element {
 			}
 		}
 		if !children.is_empty() {
-			Section { label: "sub-issues", span { class: "text-body-s text-ink-mid", "{children.iter().filter(|c| !c.open()).count()} of {children.len()} closed" } }
+			Section { head: rsx! { "sub-issues" }, span { class: "text-body-s text-ink-mid", "{children.iter().filter(|c| !c.open()).count()} of {children.len()} closed" } }
 		}
 	}
 }
 
-/// What blocks it and what it blocks, each set from here: a link is a ref in the blocked one's `# Blockers`.
+/// What blocks it, what it blocks, and what it relates to, each set from here: a block is a ref in the blocked one's
+/// `# Blockers`.
 #[component]
 fn Relationships(card: Card) -> Element {
 	let ctx = use_context::<Ctx>();
@@ -458,6 +483,7 @@ fn Relationships(card: Card) -> Element {
 				text: c.title.clone(),
 				meta: c.link.shorthand(home),
 				group: None,
+				alone: false,
 				mark: Mark::Glyph(if c.open() { Glyph::Issue } else { Glyph::Check }),
 			})
 			.collect()
@@ -487,13 +513,25 @@ fn Relationships(card: Card) -> Element {
 			.chain(seen.iter().filter(|v| !new.contains(v)).map(|v| (parse(v), false)))
 			.collect()
 	};
+	let relate = {
+		let (link, held) = (link.clone(), card.related.clone());
+		move |new: Vec<IssueLink>| {
+			ctx.edit(
+				link.clone(),
+				vec![FieldEdit {
+					field: EditedField::Related,
+					seen: list(&strs(&held)),
+					new: list(&strs(&new)),
+				}],
+			)
+		}
+	};
 	rsx! {
 		Section {
-			label: "blocked by",
-			action: rsx! {
+			head: rsx! {
 				Chooser {
+					label: "blocked by",
 					title: "Mark as blocked by",
-					glyph: Glyph::Plus,
 					hotkey: "b b",
 					choices: choices(&card.blocked_by),
 					picked: strs(&card.blocked_by),
@@ -517,15 +555,14 @@ fn Relationships(card: Card) -> Element {
 			},
 			if card.blocked_by.is_empty() { None_ { "none" } }
 			for b in card.blocked_by.clone() {
-				Related { key: "{b}", home, link: b.clone(), unlink: Some(Callback::new({ let link = link.clone(); move |()| link_one(link.clone(), b.clone(), false) })) }
+				Related { key: "{b}", home, link: b.clone(), blocks: true, unlink: Some(Callback::new({ let link = link.clone(); move |()| link_one(link.clone(), b.clone(), false) })) }
 			}
 		}
 		Section {
-			label: "blocking",
-			action: rsx! {
+			head: rsx! {
 				Chooser {
+					label: "blocking",
 					title: "Mark as blocking",
-					glyph: Glyph::Plus,
 					hotkey: "b x",
 					choices: choices(&blocking),
 					picked: strs(&blocking),
@@ -541,7 +578,35 @@ fn Relationships(card: Card) -> Element {
 			},
 			if blocking.is_empty() { None_ { "none" } }
 			for b in blocking.clone() {
-				Related { key: "{b}", home, link: b.clone(), unlink: Some(Callback::new({ let link = link.clone(); move |()| link_one(b.clone(), link.clone(), false) })) }
+				Related { key: "{b}", home, link: b.clone(), blocks: true, unlink: Some(Callback::new({ let link = link.clone(); move |()| link_one(b.clone(), link.clone(), false) })) }
+			}
+		}
+		Section {
+			head: rsx! {
+				Chooser {
+					label: "related",
+					title: "Add relates to",
+					hotkey: "b r",
+					choices: choices(&card.related),
+					picked: strs(&card.related),
+					onpick: {
+						let relate = relate.clone();
+						move |(_, new): (Vec<String>, Vec<String>)| relate(new.iter().map(|v| IssueLink::parse(v).expect("offered as an issue's link")).collect())
+					},
+				}
+			},
+			if card.related.is_empty() { None_ { "none" } }
+			for r in card.related.clone() {
+				Related {
+					key: "{r}",
+					home,
+					link: r.clone(),
+					blocks: false,
+					unlink: Some(Callback::new({
+						let (relate, rest) = (relate.clone(), card.related.iter().filter(|l| **l != r).cloned().collect::<Vec<_>>());
+						move |()| relate(rest.clone())
+					})),
+				}
 			}
 		}
 	}
@@ -549,7 +614,7 @@ fn Relationships(card: Card) -> Element {
 
 /// An issue it relates to, opened on a click; `unlink` takes the relation off.
 #[component]
-fn Related(home: tedi_core::RepoInfo, link: IssueLink, unlink: Option<Callback<()>>) -> Element {
+fn Related(home: tedi_core::RepoInfo, link: IssueLink, blocks: bool, unlink: Option<Callback<()>>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let card = ctx.card(&link);
 	let open = card.as_ref().is_none_or(|c| c.open());
@@ -557,8 +622,12 @@ fn Related(home: tedi_core::RepoInfo, link: IssueLink, unlink: Option<Callback<(
 		div { class: "group/rel flex w-full min-w-0 items-center gap-1",
 			Go {
 				to: ctx.at.read().with_issue(&link),
-				class: if open { "flex min-w-0 flex-1 items-center gap-1 text-left text-body text-accent-error hover:underline" } else { "flex min-w-0 flex-1 items-center gap-1 text-left text-body text-ink-soft line-through hover:underline" },
-				Icon { glyph: if open { Glyph::Blocker } else { Glyph::Check }, class: "size-3 shrink-0" }
+				class: match (open, blocks) {
+					(true, true) => "flex min-w-0 flex-1 items-center gap-1 text-left text-body text-accent-error hover:underline",
+					(true, false) => "flex min-w-0 flex-1 items-center gap-1 text-left text-body text-ink hover:underline",
+					(false, _) => "flex min-w-0 flex-1 items-center gap-1 text-left text-body text-ink-soft line-through hover:underline",
+				},
+				Icon { glyph: match (open, blocks) { (true, true) => Glyph::Blocker, (true, false) => Glyph::Issue, (false, _) => Glyph::Check }, class: "size-3 shrink-0" }
 				span { class: "truncate whitespace-nowrap",
 					"{link.shorthand(home)}"
 					if let Some(c) = &card { " {c.title}" }
@@ -589,14 +658,14 @@ fn Person(login: String) -> Element {
 	rsx! { span { class: "flex items-center gap-1.5 text-body text-ink", Avatar { login: login.clone() } "{login}" } }
 }
 
-/// One property: `label · value · its menu` on a line when narrow, stacked beside the conversation.
+/// One property: `head · value` on a line when narrow, stacked beside the conversation. A head that is a menu opens on
+/// a click anywhere on it, as GitHub's.
 #[component]
-fn Section(label: &'static str, action: Option<Element>, children: Element) -> Element {
+fn Section(head: Element, children: Element) -> Element {
 	rsx! {
-		div { class: "grid min-h-[30px] grid-cols-[88px_1fr_auto] items-center gap-x-2 border-b border-border-subtle py-1 @2xl:grid-cols-[1fr_auto] @2xl:gap-y-1 @2xl:py-2",
-			span { class: "text-body-s text-ink-soft @2xl:font-medium", "{label}" }
-			div { class: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @2xl:col-span-2 @2xl:row-start-2", {children} }
-			div { class: "flex min-h-6 items-center @2xl:col-start-2 @2xl:row-start-1", {action} }
+		div { class: "grid min-h-[30px] grid-cols-[88px_1fr] items-center gap-x-2 border-b border-border-subtle py-1 @2xl:grid-cols-1 @2xl:gap-y-1 @2xl:py-2",
+			div { class: "flex min-w-0 text-body-s text-ink-soft @2xl:font-medium", {head} }
+			div { class: "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1", {children} }
 		}
 	}
 }
@@ -614,16 +683,17 @@ struct Choice {
 	value: String,
 	text: String,
 	meta: String,
-	/// A heading in the menu; at most one choice under it is picked.
+	/// A heading in the menu.
 	group: Option<String>,
+	/// At most one choice under its heading is picked.
+	alone: bool,
 	mark: Mark,
 }
 
-/// A searched menu of `choices`, picked and unpicked while it is open and sent once, when it closes: what was
-/// picked as it opened, and what is now.
+/// A section's head, `label`, opening a searched menu of `choices`, picked and unpicked while it is open and sent once,
+/// when it closes: what was picked as it opened, and what is now. `hotkey`: what the panel's keys open it by.
 #[component]
-/// `hotkey`: what the panel's keys open it by.
-fn Chooser(title: String, glyph: Glyph, choices: Vec<Choice>, picked: Vec<String>, onpick: EventHandler<(Vec<String>, Vec<String>)>, hotkey: Option<&'static str>) -> Element {
+fn Chooser(label: String, title: String, choices: Vec<Choice>, picked: Vec<String>, onpick: EventHandler<(Vec<String>, Vec<String>)>, hotkey: Option<&'static str>) -> Element {
 	let mut open = use_signal(|| false);
 	let mut seen = use_signal(Vec::<String>::new);
 	let mut draft = use_signal(Vec::<String>::new);
@@ -641,7 +711,7 @@ fn Chooser(title: String, glyph: Glyph, choices: Vec<Choice>, picked: Vec<String
 	let toggle = {
 		let choices = choices.clone();
 		move |choice: &Choice| {
-			let rivals: Vec<String> = choices.iter().filter(|c| c.group.is_some() && c.group == choice.group).map(|c| c.value.clone()).collect();
+			let rivals: Vec<String> = choices.iter().filter(|c| choice.alone && c.group == choice.group).map(|c| c.value.clone()).collect();
 			draft.with_mut(|d| match d.iter().position(|v| *v == choice.value) {
 				Some(at) => _ = d.remove(at),
 				None => {
@@ -666,7 +736,10 @@ fn Chooser(title: String, glyph: Glyph, choices: Vec<Choice>, picked: Vec<String
 	rsx! {
 		span { class: "contents", "data-hotkey": hotkey,
 		Popover { open: open(), on_open_change: move |v| turn(v),
-			PopoverTrigger { class: "inline-flex size-6 items-center justify-center rounded-[var(--control-radius)] text-ink-soft hover:bg-hover hover:text-ink", aria_label: title.clone(), Icon { glyph } }
+			PopoverTrigger { class: "group/head flex min-h-6 w-full min-w-0 items-center justify-between gap-1 text-left hover:text-accent-info-ink", aria_label: title.clone(),
+				span { class: "truncate", "{label}" }
+				Icon { glyph: Glyph::Gear, class: "size-3.5 shrink-0 text-ink-faint group-hover/head:text-accent-info-ink" }
+			}
 			PopoverContent { align: "end", class: "flex w-[260px] flex-col gap-0.5 rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
 				div { class: "flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--control-radius)] border border-border-subtle px-2",
 					Icon { glyph: Glyph::Search, class: "size-3.5 text-ink-faint" }
@@ -725,108 +798,151 @@ fn Chooser(title: String, glyph: Glyph, choices: Vec<Choice>, picked: Vec<String
 	}
 }
 
-/// The repo's labels, in their GitHub colours; the scheme's axes under headings, one value each.
+/// A section per prefix the repo's labels take (`t:`, `i:`, …), then one for those with none, while there are such.
+/// Each opens every label, its own first, in their GitHub colours; a prefix GitHub's scheme takes one value of takes one.
 #[component]
-fn Labels(card: Card) -> Element {
-	let ctx = use_context::<Ctx>();
-	let board = ctx.board.read();
-	let colors = board.colors.get(&card.link.project().to_string());
-	let names: BTreeSet<&String> = colors.into_iter().flat_map(|c| c.keys()).chain(&card.labels).collect();
-	let mut choices: Vec<Choice> = names
-		.into_iter()
+fn Labels(colors: BTreeMap<String, Color>, held: Vec<String>, onpick: Option<EventHandler<(Vec<String>, Vec<String>)>>) -> Element {
+	let names: BTreeSet<&String> = colors.keys().chain(&held).collect();
+	let prefix = |name: &str| name.split_once(':').map(|(p, _)| p.to_string());
+	let mut prefixes: Vec<Option<String>> = names.iter().map(|n| prefix(n)).collect::<BTreeSet<_>>().into_iter().collect();
+	let unprefixed = usize::from(prefixes.first() == Some(&None));
+	prefixes.rotate_left(unprefixed); // those with none last
+	let heading = |p: &Option<String>| p.clone().unwrap_or_else(|| "other".to_string());
+	let alone = |p: &Option<String>| {
+		let two: Vec<&String> = names.iter().copied().filter(|n| prefix(n) == *p).take(2).collect();
+		two.len() == 2 && check(&two).is_err()
+	};
+	let mut all: Vec<Choice> = names
+		.iter()
 		.map(|name| {
-			let scheme = Scheme::from(std::slice::from_ref(name));
-			let group = [("type", scheme.kind.is_some()), ("importance", scheme.importance.is_some()), ("hours", scheme.hours.is_some())]
-				.into_iter()
-				.find(|(_, on)| *on)
-				.map(|(group, _)| group.to_string());
+			let p = prefix(name);
 			Choice {
-				value: name.clone(),
-				text: name.clone(),
+				value: (*name).clone(),
+				text: (*name).clone(),
 				meta: String::new(),
-				group,
-				mark: Mark::Dot(colors.and_then(|c| c.get(name)).copied()),
+				group: Some(heading(&p)),
+				alone: alone(&p),
+				mark: Mark::Dot(colors.get(*name).copied()),
 			}
 		})
 		.collect();
-	choices.sort_by_key(|c| {
-		let scheme = Scheme::from(std::slice::from_ref(&c.value));
-		(c.group.clone(), scheme.importance.map(u16::from).or(scheme.hours), c.text.to_lowercase())
+	all.sort_by_key(|c| {
+		let at = prefixes.iter().position(|p| heading(p) == *c.group.as_ref().expect("every label is under its prefix"));
+		(at, c.value.split_once(':').and_then(|(_, v)| v.parse::<u32>().ok()), c.text.to_lowercase())
 	});
 	rsx! {
-		Chooser {
-			title: "Label",
-			hotkey: "l",
-			glyph: Glyph::Plus,
-			choices,
-			picked: card.labels.clone(),
-			onpick: {
-				let link = card.link.clone();
-				move |(seen, new): (Vec<String>, Vec<String>)| {
-					ctx.edit(link.clone(), vec![FieldEdit { field: EditedField::Labels, seen: list(&seen), new: list(&new) }]);
+		for (i , p) in prefixes.iter().enumerate() {
+			{
+				let label = heading(p);
+				let mut choices = all.clone();
+				choices.sort_by_key(|c| c.group.as_ref() != Some(&label)); // stable: its own first
+				let under: Vec<(String, &str)> = held.iter().filter(|l| prefix(l) == *p).map(|l| (l.clone(), l.split_once(':').map_or(l.as_str(), |(_, v)| v))).collect();
+				let head = match onpick {
+					Some(onpick) => rsx! { Chooser { label: label.clone(), title: "Label", hotkey: (i == 0).then_some("l"), choices, picked: held.clone(), onpick } },
+					None => rsx! { "{label}" },
+				};
+				rsx! {
+					Section { key: "{label}", head,
+						if under.is_empty() { None_ { "none" } }
+						for (l , bare) in under {
+							Chip { key: "{l}", tone: Tone::Neutral, color: colors.get(&l).copied(), "{bare}" }
+						}
+					}
 				}
-			},
+			}
 		}
 	}
 }
 
-/// The milestones hosting it, of any repo; `+` offers those in the workspace's scope, one a repo.
+/// What owns it, as the chain has it: a parent issue, and the milestones hosting it, of any repo; `picked` holds both,
+/// as their links. The menu offers its repo's open issues it isn't above, and the milestones in the workspace's scope,
+/// one a repo. `link`: none for an issue not made yet.
 #[component]
-fn Milestones(card: Card) -> Element {
+fn Parents(link: Option<IssueLink>, repo: RepoInfo, picked: Vec<String>, onpick: EventHandler<(Vec<String>, Vec<String>)>) -> Element {
 	let ctx = use_context::<Ctx>();
-	let home = card.link.project();
 	let board = ctx.board.read();
 	let within = ctx.within().unwrap_or_default(); // nothing of its scope is on the board: the panel shows without one
-	let hosts = |t: &Target| t.hosts(&card.link);
+	let hosts = |t: &Target| picked.iter().any(|v| v == t.link.as_str());
 	let mut offered: Vec<&Target> = board
 		.targets
 		.iter()
 		.filter(|t| !matches!(t.sprint(), Some(Sprint::Planning(_))) && (within.offers(&t.link) || hosts(t))) // what is planned is its own file's to say
 		.collect();
-	offered.sort_by_key(|t| (t.link.repo_info() != home, t.link.repo_info().to_string(), t.due_on.is_none(), t.due_on, t.title.to_lowercase()));
+	offered.sort_by_key(|t| (t.link.repo_info() != repo, t.link.repo_info().to_string(), t.due_on.is_none(), t.due_on, t.title.to_lowercase()));
 	let hosting: Vec<&Target> = offered.iter().copied().filter(|t| hosts(t)).collect();
+	let parent = picked
+		.iter()
+		.find(|v| !board.targets.iter().any(|t| t.link.as_str() == v.as_str()))
+		.map(|v| IssueLink::parse(v).expect("a parent that is no milestone is an issue"));
+	let under = |c: &Card| {
+		let Some(link) = &link else { return false };
+		let mut up = c.parent.clone();
+		for _ in 0..board.cards.len() {
+			// GitHub can hold a loop: a walk stops once it has passed every card
+			match up {
+				Some(p) if p == *link => return true,
+				Some(p) => up = board.cards.iter().find(|x| x.link == p).and_then(|x| x.parent.clone()),
+				None => return false,
+			}
+		}
+		false
+	};
+	let mut issues: Vec<&Card> = board
+		.cards
+		.iter()
+		.filter(|c| c.link.project() == repo && Some(&c.link) != link.as_ref() && c.pr.is_none() && (c.open() || parent.as_ref() == Some(&c.link)) && !under(c)) // an issue's tree is of its repo
+		.collect();
+	issues.sort_by_key(|c| (parent.as_ref() != Some(&c.link), c.rank.clone()));
 	let due = |at: jiff::Timestamp| at.strftime("%b %-d").to_string();
-	let choices: Vec<Choice> = offered
+	let choices: Vec<Choice> = issues
 		.into_iter()
-		.map(|t| Choice {
+		.map(|c| Choice {
+			value: c.link.to_string(),
+			text: c.title.clone(),
+			meta: c.link.shorthand(repo),
+			group: Some("issue".to_string()),
+			alone: true,
+			mark: Mark::Glyph(Glyph::Issue),
+		})
+		.chain(offered.iter().map(|t| Choice {
 			value: t.link.as_str().to_string(),
 			text: t.title.clone(),
 			meta: t.due_on.map(due).unwrap_or_default(), // no deadline set
 			group: Some(t.link.repo_info().to_string()),
+			alone: true,
 			mark: Mark::Glyph(Glyph::Sprint),
-		})
+		}))
 		.collect();
-	let set = {
-		let link = card.link.clone();
-		move |seen: Vec<String>, new: Vec<String>| {
-			ctx.set_milestones(link.clone(), seen, new);
-		}
+	let drop = |v: String| {
+		let picked = picked.clone();
+		move || onpick.call((picked.clone(), picked.iter().filter(|p| **p != v).cloned().collect()))
 	};
-	let picked: Vec<String> = hosting.iter().map(|t| t.link.as_str().to_string()).collect();
 	rsx! {
 		Section {
-			label: "milestones",
-			action: rsx! { Chooser { title: "Add to a milestone", glyph: Glyph::Plus, hotkey: "m", choices, picked, onpick: { let set = set.clone(); move |(seen, new)| set(seen, new) } } },
-			if hosting.is_empty() { None_ { "none" } }
+			head: rsx! { Chooser { label: "parents", title: "Add parent", hotkey: "m", choices, picked: picked.clone(), onpick } },
+			if parent.is_none() && hosting.is_empty() { None_ { "none" } }
+			if let Some(parent) = parent {
+				Related { home: repo, link: parent.clone(), blocks: false, unlink: Some(Callback::new({ let drop = drop(parent.to_string()); move |()| drop() })) }
+			}
 			for t in hosting {
 				{
 					let known: Vec<&Card> = board.cards.iter().filter(|c| t.hosts(&c.link)).collect();
 					let closed = known.iter().filter(|c| !c.open()).count();
-					let share = (closed * 100).div_euclid(known.len()); // it holds this card at least
+					let share = (closed * 100).checked_div(known.len()).unwrap_or(0); // a milestone of nothing on the board, as one an issue not made yet is put in
 					let url = t.link.as_str().to_string();
 					rsx! {
 						div { key: "{url}", class: "group/ms flex w-full min-w-0 flex-col gap-1 py-0.5",
 							div { class: "flex min-w-0 items-center gap-1.5",
 								Icon { glyph: Glyph::Sprint, class: "size-3.5 shrink-0 text-ink-soft" }
 								a { class: "truncate text-body text-ink hover:underline", href: "{url}", target: "_blank", "{t.title}" }
-								if t.link.repo_info() != home { span { class: "shrink-0 truncate text-mono-s text-ink-faint", "{t.link.repo_info().repo()}" } }
+								if t.link.repo_info() != repo { span { class: "shrink-0 truncate text-mono-s text-ink-faint", "{t.link.repo_info().repo()}" } }
 								div { class: "flex-1" }
 								button {
 									r#type: "button",
 									class: "shrink-0 text-ink-faint hover:text-ink",
 									title: "take it out of {t.title}",
 									aria_label: "take it out of {t.title}",
-									onclick: { let (set, url) = (set.clone(), url.clone()); move |_| set(vec![url.clone()], Vec::new()) },
+									onclick: { let drop = drop(url.clone()); move |_| drop() },
 									Icon { glyph: Glyph::X, class: "size-3" }
 								}
 							}
@@ -842,6 +958,26 @@ fn Milestones(card: Card) -> Element {
 				}
 			}
 		}
+	}
+}
+
+/// An edit of what owns `link`: its milestones set against those it showed, its parent issue as a field.
+fn reparent(ctx: Ctx, link: &IssueLink, (seen, new): (Vec<String>, Vec<String>)) {
+	let milestones: BTreeSet<String> = ctx.board.peek().targets.iter().map(|t| t.link.as_str().to_string()).collect();
+	let (seen_in, seen_under): (Vec<String>, Vec<String>) = seen.into_iter().partition(|v| milestones.contains(v));
+	let (new_in, new_under): (Vec<String>, Vec<String>) = new.into_iter().partition(|v| milestones.contains(v));
+	if list(&seen_in) != list(&new_in) {
+		ctx.set_milestones(link.clone(), seen_in, new_in);
+	}
+	if seen_under != new_under {
+		ctx.edit(
+			link.clone(),
+			vec![FieldEdit {
+				field: EditedField::Parent,
+				seen: list(&seen_under),
+				new: list(&new_under),
+			}],
+		);
 	}
 }
 
@@ -1341,6 +1477,209 @@ fn Recorded(link: IssueLink) -> Element {
 						Btn { style: Style::Ghost, onclick: move |_| editing.set(Some(content.clone())), "Merge…" }
 					}
 				},
+			}
+		}
+	}
+}
+
+/// GitHub's new issue, its repo a field: suggested from what the workspace's scope holds, any the viewer can create
+/// on taken.
+#[component]
+pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
+	let ctx = use_context::<Ctx>();
+	let scoped: Vec<RepoInfo> = {
+		let board = ctx.board.read();
+		let within = ctx.within().unwrap_or_default(); // nothing of its scope is on the board: nothing to suggest from it
+		let hits = Query::default().run(&within, &board.cards, ctx.me().as_deref()).expect("an empty search runs");
+		hits.into_iter().map(|i| board.cards[i].link.project()).collect::<BTreeSet<_>>().into_iter().collect()
+	};
+	let mut typed = use_signal(|| match scoped.as_slice() {
+		[only] => only.to_string(),
+		_ => String::new(),
+	});
+	let mut suggesting = use_signal(|| false);
+	let mut title = use_signal(String::new);
+	let mut body = use_signal(String::new);
+	let mut assignees = use_signal(Vec::<String>::new);
+	let mut labels = use_signal(Vec::<String>::new);
+	let mut parents = use_signal(Vec::<String>::new);
+	let mut more = use_signal(|| false);
+	let mut sending = use_signal(|| false);
+	let repo = typed.read().trim().parse::<RepoInfo>().ok(); // not a repo yet: what it holds isn't offered until it is
+	let needle = typed.read().trim().to_lowercase();
+	let hits: Vec<String> = scoped.iter().map(ToString::to_string).filter(|r| r.contains(&needle)).collect();
+	let mut pick = move |to: String| {
+		if *typed.peek() != to {
+			labels.set(Vec::new());
+			assignees.set(Vec::new());
+		}
+		typed.set(to);
+		suggesting.set(false);
+	};
+	let mut create = move || {
+		if *sending.peek() {
+			return;
+		}
+		let Ok(repo) = typed.peek().trim().parse::<RepoInfo>() else {
+			return ctx.say("new-issue", super::toast::Tone::Warn, "Name the repo it goes in: owner/repo".to_string(), None);
+		};
+		if title.peek().trim().is_empty() {
+			return ctx.say("new-issue", super::toast::Tone::Warn, "An issue needs a title".to_string(), None);
+		}
+		let targets = ctx.board.peek().targets.clone();
+		let (milestones, parent): (Vec<String>, Vec<String>) = parents.peek().iter().cloned().partition(|v| targets.iter().any(|t| t.link.as_str() == v.as_str()));
+		let issue = api::NewIssue {
+			repo,
+			title: title.peek().trim().to_string(),
+			body: body.peek().clone(),
+			labels: labels.peek().clone(),
+			assignees: assignees.peek().clone(),
+			milestones: milestones
+				.iter()
+				.map(|v| targets.iter().find(|t| t.link.as_str() == v.as_str()).expect("partitioned as one").link.clone())
+				.collect(),
+			parent: parent.first().map(|v| IssueLink::parse(v).expect("a parent that is no milestone is an issue")),
+			blocked_by: Vec::new(),
+			related: Vec::new(),
+		};
+		sending.set(true);
+		spawn(async move {
+			match api::create_issue(issue).await {
+				Ok(link) => {
+					ctx.say("new-issue", super::toast::Tone::Info, format!("Created {}#{}", link.project(), link.number()), None);
+					match *more.peek() {
+						true => {
+							title.set(String::new());
+							body.set(String::new());
+						}
+						false => {
+							onclose.call(());
+							let to = ctx.at.peek().with_issue(&link);
+							ctx.go(to);
+						}
+					}
+				}
+				Err(e) => ctx.say("new-issue", super::toast::Tone::Error, format!("not created: {e}"), None),
+			}
+			sending.set(false);
+		});
+	};
+	let facts = use_resource(use_reactive!(|repo| async move {
+		match repo {
+			Some(repo) => Some(api::repo_facts(repo).await),
+			None => None,
+		}
+	}));
+	let (colors, assignable, unreadable) = match &*facts.read() {
+		Some(Some(Ok(f))) => (f.colors.clone(), f.assignable.clone(), None),
+		Some(Some(Err(e))) => (BTreeMap::new(), Vec::new(), Some(e.to_string())),
+		_ => (BTreeMap::new(), Vec::new(), None), // no repo named yet, or its labels and people on their way
+	};
+	let faces: Vec<Choice> = assignable
+		.iter()
+		.map(|a| Choice {
+			value: a.clone(),
+			text: a.clone(),
+			meta: if ctx.me().as_ref() == Some(a) { "you".into() } else { String::new() },
+			group: None,
+			alone: false,
+			mark: Mark::Face,
+		})
+		.collect();
+	rsx! {
+		Dialog { open: true, on_open_change: move |v: bool| if !v { onclose.call(()) },
+			DialogContent { class: "@container flex max-h-[90vh] w-[min(880px,calc(100vw-16px))] flex-col gap-3 sm:max-w-none",
+				DialogHeader {
+					DialogTitle { class: "flex items-center gap-2 text-h3 text-ink",
+						Icon { glyph: Glyph::Issue, class: "size-4 text-positive-ink" }
+						"New issue in"
+						div { class: "relative",
+							input {
+								class: "h-7 w-64 rounded-[var(--control-radius)] border border-input bg-transparent px-2 text-mono text-ink outline-none placeholder:text-ink-faint focus:border-ring",
+								aria_label: "Repo",
+								placeholder: "owner/repo",
+								spellcheck: "false",
+								value: typed(),
+								oninput: move |e: FormEvent| {
+									typed.set(e.value());
+									suggesting.set(true);
+								},
+								onfocus: move |_| suggesting.set(true),
+								onblur: move |_| suggesting.set(false),
+								onkeydown: {
+									let first = hits.first().cloned();
+									move |e: KeyboardEvent| match e.key() {
+										Key::Enter if suggesting() && let Some(first) = first.clone() => pick(first),
+										Key::Escape if suggesting() => {
+											e.stop_propagation();
+											suggesting.set(false);
+										}
+										_ => {}
+									}
+								},
+							}
+							if suggesting() {
+								div { class: "absolute top-full left-0 z-10 mt-1 flex max-h-72 w-72 flex-col gap-0.5 overflow-y-auto rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
+									for r in hits.clone() {
+										button {
+											key: "{r}",
+											r#type: "button",
+											class: "flex h-7 shrink-0 items-center rounded-[var(--control-radius)] px-2 text-left text-mono-s hover:bg-hover",
+											onmousedown: move |e: MouseEvent| {
+												e.prevent_default(); // the field keeps focus until the pick lands
+												pick(r.clone());
+											},
+											"{r}"
+										}
+									}
+									span { class: "px-2 py-1 text-caption font-normal text-ink-faint", "any repo you can create issues on: type owner/repo" }
+								}
+							}
+						}
+					}
+				}
+				if let Some(e) = unreadable { span { class: "text-caption text-accent-warn", "{e}" } }
+				div { class: "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto @2xl:flex-row",
+					div { class: "flex min-w-0 flex-1 flex-col gap-3",
+						input {
+							class: "h-9 rounded-[var(--control-radius)] border border-input bg-transparent px-2 text-h2 text-ink outline-none placeholder:text-ink-faint focus:border-ring",
+							aria_label: "Title",
+							placeholder: "Title",
+							autofocus: true,
+							value: title(),
+							oninput: move |e: FormEvent| title.set(e.value()),
+						}
+						Draft { text: body(), placeholder: "Type your description here…", oninput: move |v| body.set(v), onsave: move |()| create() }
+					}
+					div { class: "order-first flex shrink-0 flex-col @2xl:order-last @2xl:w-60",
+						Section {
+							head: rsx! { Chooser { label: "assignees", title: "Assign", choices: faces, picked: assignees(), onpick: move |(_, new)| assignees.set(new) } },
+							for a in assignees() { Person { key: "{a}", login: a } }
+							if assignees.read().is_empty() {
+								None_ {
+									"no one"
+									if let Some(me) = ctx.me().filter(|me| assignable.contains(me)) {
+										" · "
+										button { r#type: "button", class: "text-accent-info-ink hover:underline", onclick: move |_| assignees.set(vec![me.clone()]), "assign yourself" }
+									}
+								}
+							}
+						}
+						if let Some(repo) = repo {
+							Labels { key: "{repo}", colors, held: labels(), onpick: move |(_, new)| labels.set(new) }
+							Parents { link: None, repo, picked: parents(), onpick: move |(_, new)| parents.set(new) }
+						}
+					}
+				}
+				div { class: "flex shrink-0 items-center gap-2 border-t border-border-subtle pt-3",
+					label { class: "flex items-center gap-1.5 text-body text-ink-mid",
+						input { r#type: "checkbox", checked: more(), onchange: move |e: FormEvent| more.set(e.checked()) }
+						"Create more"
+					}
+					div { class: "flex-1" }
+					Btn { style: Style::Ghost, md: true, onclick: move |_| onclose.call(()), "Cancel" }
+					Btn { style: Style::Primary, md: true, onclick: move |_| create(), disabled: sending(), "Create" Kbd { "⌘⏎" } }
+				}
 			}
 		}
 	}

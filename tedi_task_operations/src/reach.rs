@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use tedi_core::{IssueLink, RepoInfo};
+use tedi_core::{IssueLink, MilestoneLink, RepoInfo};
 
 /// The repos a caller reaches.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -24,6 +24,13 @@ impl Reach {
 		match self.covers(link.project()) {
 			true => Ok(Reached(link)),
 			false => Err(OutOfReach(link.project())),
+		}
+	}
+
+	pub fn milestone(&self, link: MilestoneLink) -> Result<Reached<MilestoneLink>, OutOfReach> {
+		match self.covers(link.repo_info()) {
+			true => Ok(Reached(link)),
+			false => Err(OutOfReach(link.repo_info())),
 		}
 	}
 

@@ -9,8 +9,8 @@ use std::{
 use color_eyre::eyre::{Result, bail, eyre};
 pub use tedi_core::board::*;
 use tedi_core::{
-	NodeLink, PrState, PullRequest, Sprint,
-	conflict::CommentEdit,
+	IssueContents, IssueIdentity, MAX_INDEX_DEPTH, NodeLink, PrState, PullRequest, Sprint,
+	conflict::{Clash, CommentEdit, Conflict, Field},
 	workflow::{State, Trees},
 };
 
@@ -19,11 +19,13 @@ use crate::{
 	conflict_resolve::{FieldEdit, check_for_existing_conflict},
 	labels::Scheme,
 	local::{Consensus, FsReader, GitReader, Local, LocalError, LocalFs, LocalIssueSource, LocalPath, ProjectMeta, States, lock_store},
-	open_interactions::{BodyWrite, MergeMode, MilestoneModifier, Modifier, Pull, SyncMode, SyncOptions, modify_and_sync_issue, modify_and_sync_milestone},
+	open_interactions::{
+		BodyWrite, MergeMode, MilestoneModifier, Modifier, Pull, SyncMode, SyncOptions, check_repo_labels, modify_and_sync_issue, modify_and_sync_milestone, pull_issues, rehome,
+	},
 	pull::pull_milestones,
 	rank::{Task, rank},
 	reach::{Reach, Reached},
-	remote::RemoteSource,
+	remote::{Remote, RemoteSource},
 	sink::Sink,
 	workflow::Rejected,
 };
@@ -125,7 +127,7 @@ pub async fn set_milestone(link: &Reached<IssueLink>, repo: &Reached<RepoInfo>, 
 
 /// What is said on `link`, as stored: its author, then its comments, oldest first.
 pub async fn thread(link: &Reached<IssueLink>) -> Result<Thread> {
-	let issue = Issue::load(LocalIssueSource::<FsReader>::build(LocalPath::new(stored_index(link)?)).await?).await?;
+	let issue = stored(link).await?;
 	let meta = issue.identity.as_linked().expect("stored github issues are linked");
 	Ok(Thread {
 		author: meta.user.clone(),
@@ -146,8 +148,7 @@ pub async fn thread(link: &Reached<IssueLink>) -> Result<Thread> {
 }
 
 pub async fn comment(link: &Reached<IssueLink>, edit: CommentEdit, mode: SyncMode) -> Result<()> {
-	let source = LocalIssueSource::<FsReader>::build(LocalPath::new(stored_index(link)?)).await?;
-	modify_and_sync_issue(Issue::load(source).await?, mode, Modifier::Comment(edit), SyncOptions::default()).await?;
+	modify_and_sync_issue(stored(link).await?, mode, Modifier::Comment(edit), SyncOptions::default()).await?;
 	Ok(())
 }
 
@@ -170,11 +171,229 @@ pub async fn request_review(link: &Reached<IssueLink>, reviewer: &str, on: bool)
 }
 
 /// `edits` applied to `link`'s stored issue and synced, without an editor: a clash pending on its line
-/// is the error, to be resolved through [`pending_conflict`].
+/// is the error, to be resolved through [`pending_conflict`]. Its parent is set on its own, as a move.
 pub async fn edit(link: &Reached<IssueLink>, edits: Vec<FieldEdit>, mode: SyncMode) -> Result<()> {
-	let source = LocalIssueSource::<FsReader>::build(LocalPath::new(stored_index(link)?)).await?;
-	modify_and_sync_issue(Issue::load(source).await?, mode, Modifier::Field { edits }, SyncOptions::default()).await?;
+	if let Some(parent) = edits.iter().find(|e| e.field == Field::Parent) {
+		if edits.len() > 1 {
+			return Err(Rejected("a parent is set on its own, apart from other fields".into()).into());
+		}
+		return set_parent(link, parent, mode).await;
+	}
+	let issue = stored(link).await?;
+	let was = issue.contents.related.clone();
+	let relates = edits.iter().any(|e| e.field == Field::Related);
+	modify_and_sync_issue(issue, mode, Modifier::Field { edits }, SyncOptions::default()).await?;
+	if relates && mode != SyncMode::Offline {
+		let now = stored(link).await?.contents.related;
+		let mut ends = Vec::new();
+		for end in was.iter().chain(&now).filter(|l| was.contains(l) != now.contains(l)) {
+			if Local::find_by_number(end.project(), end.number(), FsReader).is_some() {
+				match stored(end).await {
+					Ok(end) => ends.push(end),
+					Err(e) => tracing::warn!("{end} is not pulled after its relation changed: {e:#}"), // the edit landed; its next pull shows it
+				}
+			}
+		}
+		if let Err(e) = pull_issues(&mut ends, MergeMode::Normal).await {
+			tracing::warn!("the other ends of {} are not pulled: {e:#}", **link); // as above
+		}
+	}
 	Ok(())
+}
+
+/// `link` moved under the issue `edit.new` names, none: made top-level, from under the one `edit.seen` names: GitHub's
+/// sub-issue link, then the store as GitHub holds it. Refused before anything is written where the move breaks composition.
+async fn set_parent(link: &IssueLink, edit: &FieldEdit, mode: SyncMode) -> Result<()> {
+	fn depth(issue: &Issue) -> usize {
+		1 + issue.children.values().map(depth).max().unwrap_or(0)
+	}
+	let refuse = |why: String| Err(Rejected(why).into());
+	if mode == SyncMode::Offline {
+		return refuse("a parent is set on GitHub, and this runs offline".into());
+	}
+	let repo = link.project();
+	let new = match edit.new.as_str() {
+		"" => None,
+		s => match IssueLink::parse(s) {
+			Some(new) if new.project() == repo => Some(new),
+			Some(new) => return refuse(format!("{new} is of another repo: a sub-issue is stored under its parent, in its repo")),
+			None => return refuse(format!("{s:?} is no issue's URL")),
+		},
+	};
+	if let Some(new) = &new
+		&& Local::stored_prs(repo)?.contains_key(&new.number())
+	{
+		return refuse(format!("{new} is a pull request, which owns no issues"));
+	}
+	let mut trees = vec![stored(&root(link)?).await?];
+	if let Some(new) = &new
+		&& root(new)? != root(link)?
+	{
+		trees.push(stored(&root(new)?).await?);
+	}
+	pull_issues(&mut trees, MergeMode::Normal).await?;
+
+	let child = stored(link).await?;
+	let now = Field::Parent.read(&child);
+	if now == edit.new {
+		return Ok(());
+	}
+	if now != edit.seen {
+		let clash = Clash {
+			node: link.clone(),
+			field: Field::Parent,
+			consensus: Some(edit.seen.clone()),
+			local: edit.new.clone(),
+			remote: now,
+		};
+		return Err(Conflict {
+			link: link.clone(),
+			clashes: vec![clash],
+			files: Vec::new(),
+		}
+		.into());
+	}
+	let under = match &new {
+		None => IssueIndex::repo_only(repo),
+		Some(new) => stored_index(new)?,
+	};
+	if under.index().contains(&IssueSelector::GitId(link.number())) {
+		return refuse(format!("{} sits under {link}: it would own itself", edit.new));
+	}
+	if under.index().len() + depth(&child) > MAX_INDEX_DEPTH {
+		return refuse(format!("under {}, {link}'s tree would nest deeper than {MAX_INDEX_DEPTH} issues", edit.new));
+	}
+	let mut moved = child.clone();
+	rehome(&mut moved, under);
+	let adopted = |mut tree: Issue| {
+		let path: Vec<u64> = under.git_num_path().expect("stored issues are numbered").into_iter().skip(1).collect();
+		let parent = tree.get_mut(&path).expect("read off this tree");
+		parent.children.insert(IssueSelector::GitId(link.number()), moved.clone());
+		tree
+	};
+	let joined = match &new {
+		Some(new) => adopted(stored(&root(new)?).await?),
+		None => moved.clone(),
+	};
+	if let Err(e) = joined.check_edit() {
+		return refuse(e.to_string());
+	}
+
+	let gh = crate::github::client::get()?;
+	let id = gh.fetch_issue(repo, link.number()).await?.id;
+	if let Some(was) = IssueLink::parse(&now) {
+		gh.remove_sub_issue(repo, was.number(), id).await?;
+	}
+	if let Some(new) = &new {
+		gh.add_sub_issue(repo, new.number(), id).await?;
+	}
+
+	let store = lock_store().await?;
+	match child.identity.parent_index.index().is_empty() {
+		true => {
+			let file = Local::find_by_number(repo, link.number(), FsReader).expect("loaded above");
+			match file.file_name().is_some_and(|f| f.to_string_lossy().starts_with(Local::MAIN_ISSUE_FILENAME)) {
+				true => std::fs::remove_dir_all(file.parent().expect("a main file sits in its issue's dir"))?,
+				false => std::fs::remove_file(&file)?,
+			}
+		}
+		false => {
+			let tree = stored(&root(link)?).await?;
+			let mut left = tree.clone();
+			let lineage = child.lineage()?;
+			left.get_mut(&lineage[1..]).expect("read off this tree").children.remove(&IssueSelector::GitId(link.number()));
+			<Issue as Sink<LocalFs>>::sink(&mut left, Some(&tree)).await?;
+		}
+	}
+	match &new {
+		Some(new) => {
+			let tree = stored(&root(new)?).await?;
+			<Issue as Sink<LocalFs>>::sink(&mut adopted(tree.clone()), Some(&tree)).await?;
+		}
+		None => _ = <Issue as Sink<LocalFs>>::sink(&mut moved, None).await?,
+	}
+	<Issue as Sink<Consensus>>::sink(&mut moved, None).await?;
+	drop(store);
+	Ok(())
+}
+
+/// A new issue of `repo` holding `contents`, created as a `- [ ] task` line is: alone, or under `parent`'s tree, then put
+/// in `milestones`. GitHub decides whoever acts may create there; whatever else would refuse it does so before anything is written.
+pub async fn create(repo: RepoInfo, contents: IssueContents, parent: Option<&IssueLink>, milestones: &[Reached<MilestoneLink>], mode: SyncMode) -> Result<IssueLink> {
+	let refuse = |why: String| Err(Rejected(why).into());
+	if mode == SyncMode::Offline {
+		return refuse("an issue is created on GitHub, and this runs offline".into());
+	}
+	if contents.title.trim().is_empty() {
+		return refuse("an issue has a title".into());
+	}
+	if !crate::github::client::get()?.repo_exists(repo).await? {
+		return refuse(format!("{repo} is no repo your GitHub connection reaches"));
+	}
+	let open = Local::stored_milestones()?;
+	for (i, m) in milestones.iter().enumerate() {
+		if !open.iter().any(|s| s.link() == &**m && !s.is_closed() && !matches!(s.sprint(), Some(Sprint::Planning(_)))) {
+			return refuse(format!("{} is no open milestone an issue is put in from here", m.as_str()));
+		}
+		if milestones[..i].iter().any(|o| o.repo_info() == m.repo_info()) {
+			return refuse(format!("an issue sits in at most one milestone of {}", m.repo_info()));
+		}
+	}
+	let selector = IssueSelector::title(&contents.title);
+	let (mut tree, held, path) = match parent {
+		None => {
+			let alone = Issue {
+				identity: IssueIdentity::pending(IssueIndex::repo_only(repo)),
+				contents,
+				children: Default::default(),
+			};
+			(alone, None, None)
+		}
+		Some(parent) if parent.project() != repo => return refuse(format!("{parent} is of another repo: a sub-issue is stored under its parent, in its repo")),
+		Some(parent) if Local::stored_prs(repo)?.contains_key(&parent.number()) => return refuse(format!("{parent} is a pull request, which owns no issues")),
+		Some(parent) => {
+			let mut held = [stored(&root(parent)?).await?];
+			pull_issues(&mut held, MergeMode::Normal).await?;
+			let [held] = held;
+			let under = stored_index(parent)?;
+			if under.index().len() >= MAX_INDEX_DEPTH {
+				return refuse(format!("under {parent}, an issue would nest deeper than {MAX_INDEX_DEPTH} issues"));
+			}
+			let path: Vec<u64> = under.git_num_path()?.into_iter().skip(1).collect();
+			let mut joined = held.clone();
+			let child = Issue {
+				identity: IssueIdentity::pending(under),
+				contents,
+				children: Default::default(),
+			};
+			joined.get_mut(&path).expect("read off this tree").children.insert(selector, child);
+			(joined, Some(held), Some(path))
+		}
+	};
+	if let Err(e) = tree.check_edit() {
+		return refuse(e.to_string());
+	}
+	let bare = Issue::pending_with_parent("", IssueIndex::repo_only(repo), false);
+	if let Err(missing) = check_repo_labels(held.as_ref().unwrap_or(&bare), &tree).await? {
+		return refuse(missing);
+	}
+
+	let store = lock_store().await?;
+	<Issue as Sink<Remote>>::sink(&mut tree, held.as_ref()).await?;
+	<Issue as Sink<LocalFs>>::sink(&mut tree, held.as_ref()).await?;
+	<Issue as Sink<Consensus>>::sink(&mut tree, None).await?;
+	drop(store);
+	let created = match &path {
+		None => &tree,
+		Some(path) => &tree.get(path).expect("read off this tree").children[&selector],
+	};
+	let link = created.identity.link().expect("created on GitHub above").clone();
+	let mine = Reach::Of([repo.to_string()].into()).issue(link.clone())?;
+	for m in milestones {
+		let its = Reach::Of([m.repo_info().to_string()].into()).repo(m.repo_info())?;
+		set_milestone(&mine, &its, None, Some(m), mode).await?;
+	}
+	Ok(link)
 }
 
 /// `link`'s tree as GitHub holds it, over whatever is stored of it, parsing or not.
@@ -434,7 +653,7 @@ pub(crate) fn card(issue: &Issue, parent: Option<IssueLink>, conflicted: bool, s
 		closed_at: meta.timestamps.state.filter(|_| issue.contents.state.is_closed()),
 		updated: {
 			let t = &meta.timestamps;
-			[t.title, t.description, t.labels, t.state, t.assignees]
+			[t.title, t.description, t.labels, t.state, t.assignees, t.related]
 				.into_iter()
 				.flatten()
 				.chain(t.comments.iter().copied())
@@ -447,6 +666,7 @@ pub(crate) fn card(issue: &Issue, parent: Option<IssueLink>, conflicted: bool, s
 		kind: scheme.kind,
 		prs: meta.prs.clone(),
 		blocked_by: meta.blocked_by.clone(),
+		related: issue.contents.related.clone(),
 		parent,
 		body: issue.body().to_string(),
 		conflicted,
@@ -477,6 +697,7 @@ pub(crate) fn pr_card(repo: crate::RepoInfo, pr: PullRequest, states: &States, t
 		kind: scheme.kind,
 		prs: Vec::new(),
 		blocked_by: Vec::new(),
+		related: Vec::new(),
 		parent: None,
 		body: pr.body,
 		conflicted: false,
@@ -505,6 +726,18 @@ fn placed(states: &States, number: u64, trees: &Trees) -> Result<BTreeMap<String
 			Ok((name.clone(), at))
 		})
 		.collect()
+}
+
+async fn stored(link: &IssueLink) -> Result<Issue> {
+	Ok(Issue::load(LocalIssueSource::<FsReader>::build(LocalPath::new(stored_index(link)?)).await?).await?)
+}
+
+/// The top-level issue of the tree `link` is stored in.
+fn root(link: &IssueLink) -> Result<IssueLink> {
+	match stored_index(link)?.index().first() {
+		Some(IssueSelector::GitId(n)) => Ok(IssueLink::in_project(link.project(), *n)),
+		other => unreachable!("a stored issue's index starts with its root's number, got {other:?}"),
+	}
 }
 
 pub(crate) fn stored_index(link: &IssueLink) -> Result<IssueIndex> {

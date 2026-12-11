@@ -25,7 +25,7 @@ use dioxus_fullstack::ServerEvents;
 use ev_lib::accounts_server as acc;
 use futures::{Stream, StreamExt as _};
 use tedi_core::{
-	IssueLink, MilestoneLink, RepoInfo,
+	Blockers, Comment, CommentIdentity, Events, IssueContents, IssueLink, MilestoneLink, RepoInfo, Status,
 	board::{Answer, Board, GroupBy, Hit, Holds, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
 	chain::Orgs,
 	conflict::{CommentEdit, Conflict, Edited, Field, FieldEdit},
@@ -41,8 +41,8 @@ use tedi_task_operations::{
 use tokio::sync::{Mutex, Notify, OnceCell, broadcast, mpsc};
 
 use crate::api::{
-	Access, Boxes, Boxing, Catalog, Change, Construction, Entry as Cataloged, Fork, Forked, Item, Joined, Kept, Lens, Library, LibraryEdit, Onto, Origin, Owner, Role, Setup, ShareLink,
-	Shared, Shelf, Tick, Upstream, Usage, Version, View, Workspace, diff,
+	Access, Boxes, Boxing, Catalog, Change, Construction, Entry as Cataloged, Fork, Forked, Item, Joined, Kept, Lens, Library, LibraryEdit, NewIssue, Onto, Origin, Owner, RepoFacts, Role,
+	Setup, ShareLink, Shared, Shelf, Tick, Upstream, Usage, Version, View, Workspace, diff,
 };
 
 /// Each sign-in lasts this long; what it reaches is GitHub's to say on every pull.
@@ -301,6 +301,57 @@ pub async fn set_milestone(headers: &HeaderMap, link: IssueLink, repo: String, s
 		.await;
 	changed().await; // a failed one may still have pulled
 	refused(set)
+}
+
+/// Made as the viewer, where their own grant reaches; ungated, as the instance.
+pub async fn create_issue(headers: &HeaderMap, issue: NewIssue) -> Result<IssueLink> {
+	let caller = Caller::of(headers).await?;
+	let repo = issue.repo;
+	caller.creates_on(repo)?;
+	let milestones = issue.milestones.into_iter().map(|m| caller.reach.milestone(m)).collect::<Result<Vec<_>, _>>()?;
+	let mut blockers = Blockers::default();
+	for blocker in &issue.blocked_by {
+		blockers.join(blocker, repo);
+	}
+	let (mut assignees, mut related) = (issue.assignees, issue.related);
+	assignees.sort_unstable();
+	assignees.dedup();
+	related.sort();
+	related.dedup();
+	let contents = IssueContents {
+		title: issue.title,
+		labels: issue.labels,
+		assignees,
+		state: Status::Backlog,
+		comments: vec![Comment {
+			identity: CommentIdentity::Body,
+			body: Events::parse(&issue.body),
+		}]
+		.into(),
+		blockers,
+		related,
+	};
+	let created = caller
+		.act(tedi_task_operations::board::create(repo, contents, issue.parent.as_ref(), &milestones, settings().mode))
+		.await;
+	changed().await; // a failed one may still have pulled
+	let link = created?;
+	if !caller.reach.covers(repo)
+		&& let Some(key) = signed(headers).await?
+	{
+		announce(Pull::Account(key)); // what their grant lists is read anew, this repo among it
+	}
+	Ok(link)
+}
+
+pub async fn repo_facts(headers: &HeaderMap, repo: RepoInfo) -> Result<RepoFacts> {
+	let caller = Caller::of(headers).await?;
+	caller.creates_on(repo)?;
+	let head = caller.act(async { client::get()?.repo_head(repo).await }).await?;
+	Ok(RepoFacts {
+		colors: head.labels,
+		assignable: head.assignable,
+	})
 }
 
 pub async fn thread(headers: &HeaderMap, link: IssueLink) -> Result<Thread> {

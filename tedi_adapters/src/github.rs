@@ -36,6 +36,7 @@ fragment Full on Issue {
 	parent { number }
 	blockedBy(first: 100) { totalCount nodes { url } }
 	blocking(first: 100) { totalCount nodes { url } }
+	relatesTo(first: 100) { totalCount nodes { url } }
 	closedByPullRequestsReferences(first: 100, includeClosedPrs: true) { totalCount nodes { url isDraft state } }
 	timelineItems(last: 100, itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT, REOPENED_EVENT, BLOCKED_BY_ADDED_EVENT, BLOCKED_BY_REMOVED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, CONNECTED_EVENT, DISCONNECTED_EVENT]) {
 		nodes {
@@ -114,6 +115,10 @@ pub trait GithubClient: Send + Sync {
 	//#[codestyle::skip(swappable-args)]
 	/// `blocker_id` is the resource ID (not the issue number)
 	async fn remove_blocked_by(&self, repo: RepoInfo, issue_number: u64, blocker_id: u64) -> Result<(), GithubError>;
+
+	//#[codestyle::skip(swappable-args)]
+	/// `issue_number` made to relate to `related` (GitHub's "relates to"), of any repo, or no longer.
+	async fn relate(&self, repo: RepoInfo, issue_number: u64, related: &tedi_core::IssueLink, on: bool) -> Result<(), GithubError>;
 
 	/// Replace all labels on an issue.
 	async fn set_labels(&self, repo: RepoInfo, issue_number: u64, labels: &[String]) -> Result<(), GithubError>;
@@ -397,6 +402,7 @@ pub struct GraphqlTimeline {
 	pub assignees: Option<jiff::Timestamp>,
 	pub blocked_by: Vec<tedi_core::IssueLink>,
 	pub blocking: Vec<tedi_core::IssueLink>,
+	pub related: Vec<tedi_core::IssueLink>,
 	/// Closing references, plus PRs connected by hand and not disconnected since.
 	pub prs: Vec<tedi_core::LinkedPr>,
 }
@@ -907,6 +913,35 @@ impl GithubClient for RealGithubClient {
 			let body = res.text().await.unwrap_or_default();
 			return Err(GithubError::new_api(status, body, "Failed to remove blocked-by dependency".to_string()));
 		}
+		Ok(())
+	}
+
+	async fn relate(&self, repo: RepoInfo, issue_number: u64, related: &tedi_core::IssueLink, on: bool) -> Result<(), GithubError> {
+		let owner = repo.owner().expect("github repo");
+		let other = related.project();
+		let query = r#"
+			query($owner: String!, $repo: String!, $number: Int!, $otherOwner: String!, $otherRepo: String!, $otherNumber: Int!) {
+				repository(owner: $owner, name: $repo) { issue(number: $number) { id } }
+				other: repository(owner: $otherOwner, name: $otherRepo) { issue(number: $otherNumber) { id } }
+			}
+		"#;
+		let vars = serde_json::json!({
+			"owner": owner, "repo": repo.repo(), "number": issue_number as i64,
+			"otherOwner": other.owner().expect("github repo"), "otherRepo": other.repo(), "otherNumber": related.number() as i64,
+		});
+		let ids = self.graphql(owner, query, vars, "resolve related ids").await?;
+		let id = |pointer: &str| {
+			ids.pointer(pointer)
+				.and_then(|v| v.as_str())
+				.map(str::to_owned)
+				.ok_or_else(|| GithubError::new_graphql(format!("no {pointer} in {ids}")))
+		};
+		let mutation = match on {
+			true => "mutation($issue: ID!, $related: ID!) { addRelatesTo(input: { issueId: $issue, relatedIssueId: $related }) { clientMutationId } }",
+			false => "mutation($issue: ID!, $related: ID!) { removeRelatesTo(input: { issueId: $issue, relatedIssueId: $related }) { clientMutationId } }",
+		};
+		let vars = serde_json::json!({ "issue": id("/data/repository/issue/id")?, "related": id("/data/other/issue/id")? });
+		self.graphql(owner, mutation, vars, "relate issues").await?;
 		Ok(())
 	}
 
@@ -1561,6 +1596,7 @@ struct GqlIssue {
 	parent: Option<GqlNumber>,
 	blocked_by: Connection<GqlUrl>,
 	blocking: Connection<GqlUrl>,
+	relates_to: Connection<GqlUrl>,
 	closed_by_pull_requests_references: Connection<GqlPr>,
 	timeline_items: Nodes<serde_json::Value>,
 }
@@ -1580,6 +1616,11 @@ impl GqlIssue {
 			description: Some(self.last_edited_at.unwrap_or(self.created_at)),
 			blocked_by: links(self.blocked_by, "blocked by")?,
 			blocking: links(self.blocking, "blocking")?,
+			related: {
+				let mut related = links(self.relates_to, "relates to")?;
+				related.sort();
+				related
+			},
 			prs: self
 				.closed_by_pull_requests_references
 				.whole("closing pull requests", n)?
@@ -1763,6 +1804,10 @@ impl GithubClient for RetryingGithubClient {
 
 	async fn remove_blocked_by(&self, repo: RepoInfo, issue_number: u64, blocker_id: u64) -> Result<(), GithubError> {
 		retrying!(self.inner.remove_blocked_by(repo, issue_number, blocker_id))
+	}
+
+	async fn relate(&self, repo: RepoInfo, issue_number: u64, related: &tedi_core::IssueLink, on: bool) -> Result<(), GithubError> {
+		retrying!(self.inner.relate(repo, issue_number, related, on))
 	}
 
 	async fn set_labels(&self, repo: RepoInfo, issue_number: u64, labels: &[String]) -> Result<(), GithubError> {

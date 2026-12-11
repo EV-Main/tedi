@@ -7,7 +7,7 @@ use dioxus_fullstack::{ByteStream, ServerEvents, ServerFnError, get, post};
 use dioxus_fullstack::{HeaderMap, HeaderValue, http::header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use tedi_core::{
-	IssueLink, MilestoneLink,
+	IssueLink, MilestoneLink, RepoInfo,
 	board::{Answer, GroupBy, Listing, Order, Query, Scope, Shown, Slice, Sort, SortKey, Thread},
 	chain::{Orgs, Point},
 	conflict::{CommentEdit, Edited, FieldEdit},
@@ -781,6 +781,29 @@ pub enum LibraryEdit {
 	},
 }
 
+/// An issue to create, in any repo the viewer can create on.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct NewIssue {
+	pub repo: RepoInfo,
+	pub title: String,
+	pub body: String,
+	pub labels: Vec<String>,
+	pub assignees: Vec<String>,
+	/// At most one a repo.
+	pub milestones: Vec<MilestoneLink>,
+	/// Of `repo`: a sub-issue is stored under its parent.
+	pub parent: Option<IssueLink>,
+	pub blocked_by: Vec<IssueLink>,
+	pub related: Vec<IssueLink>,
+}
+
+/// What an issue made in a repo can carry, as GitHub tells the viewer: its labels with their colours, and who it can be assigned to.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct RepoFacts {
+	pub colors: BTreeMap<String, tedi_core::labels::Color>,
+	pub assignable: Vec<String>,
+}
+
 /// The viewer's account: who signed in and their GitHub, and what of it is stored here.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Account {
@@ -853,6 +876,18 @@ pub async fn changes() -> Result<ServerEvents<Tick>, ServerFnError> {
 #[post("/api/edit", headers: HeaderMap)]
 pub async fn edit(link: IssueLink, edits: Vec<FieldEdit>) -> Result<Edited, ServerFnError> {
 	crate::server::edit(&headers, link, edits).await.map_err(failed)
+}
+
+/// `issue` created on GitHub as the viewer, and stored: its link.
+#[post("/api/create", headers: HeaderMap)]
+pub async fn create_issue(issue: NewIssue) -> Result<IssueLink, ServerFnError> {
+	crate::server::create_issue(&headers, issue).await.map_err(failed)
+}
+
+/// What an issue made in `repo` can carry, for one in a repo the board holds nothing of.
+#[post("/api/repo", headers: HeaderMap)]
+pub async fn repo_facts(repo: RepoInfo) -> Result<RepoFacts, ServerFnError> {
+	crate::server::repo_facts(&headers, repo).await.map_err(failed)
 }
 
 /// `link`'s tree as GitHub holds it, over a stored one that may not parse; then closed as `close` when given.

@@ -171,6 +171,9 @@ pub struct IssueTimestamps {
 	/// Last state change (open/closed). Optional because we can't always get this from GitHub.
 	pub state: Option<Timestamp>,
 	pub assignees: Option<Timestamp>,
+	/// GitHub dates no change of it: set here alone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub related: Option<Timestamp>,
 	/// Per-comment timestamps (indexed by position, excluding body at index 0).
 	/// Empty vec means no timestamp info available.
 	pub comments: Vec<Timestamp>,
@@ -184,6 +187,7 @@ impl IssueTimestamps {
 			labels: Some(now),
 			state: Some(now),
 			assignees: Some(now),
+			related: Some(now),
 			comments: Vec::new(),
 		}
 	}
@@ -214,6 +218,10 @@ impl IssueTimestamps {
 
 		if old.assignees != new.assignees {
 			self.assignees = Some(now);
+		}
+
+		if old.related != new.related {
+			self.related = Some(now);
 		}
 
 		// Per-comment timestamps (skip body at index 0)
@@ -592,6 +600,8 @@ pub struct IssueContents {
 	pub state: Status,
 	pub comments: Comments,
 	pub blockers: Blockers,
+	/// GitHub's "relates to" links, sorted: GitHub holds a set.
+	pub related: Vec<IssueLink>,
 }
 /// Complete representation of an issue file
 #[derive(Clone, Debug, PartialEq)]
@@ -882,6 +892,11 @@ impl Issue /*{{{1*/ {
 
 		let is_owned = self.identity.is_mine();
 		let mut content = String::new();
+
+		if !self.contents.related.is_empty() {
+			content.push_str(&Marker::Related(self.contents.related.clone()).encode());
+			content.push('\n');
+		}
 
 		// === Body (first comment) ===
 		if let Some(body_comment) = self.contents.comments.first()
@@ -1180,6 +1195,7 @@ impl VirtualIssue {
 					}
 					seq
 				},
+				related: seg.related,
 			},
 			children,
 		})
@@ -1202,6 +1218,7 @@ impl VirtualIssue {
 		let mut in_blockers = false;
 		let mut blocker_list_consumed = false;
 		let mut select_blockers = false;
+		let mut related: Vec<IssueLink> = Vec::new();
 
 		// Flush the current body/comment accumulation into a raw span (identity + events).
 		// Per-primitive assembly (paragraph wrapping) happens in the caller.
@@ -1257,6 +1274,19 @@ impl VirtualIssue {
 					if trimmed.starts_with("<!--") && trimmed.ends_with("-->") {
 						let inner = trimmed.strip_prefix("<!--").unwrap().strip_suffix("-->").unwrap().trim();
 
+						if in_body && inner.starts_with(Marker::RELATED) {
+							match Marker::decode(trimmed) {
+								Some(Marker::Related(links)) => related.extend(links),
+								_ =>
+									return Err(ParseError::invalid_composition(
+										ctx.named_source(),
+										ctx.line_span(1),
+										format!("{trimmed} names something that is no issue's URL"),
+									)),
+							}
+							pos += 1;
+							continue;
+						}
 						if inner == "new comment" || inner.eq_ignore_ascii_case("!c") {
 							flush(&mut in_body, &mut current_comment_meta, &mut body_events, &mut current_comment_events, &mut comment_spans);
 							current_comment_meta = Some(CommentIdentity::Pending);
@@ -1506,11 +1536,14 @@ impl VirtualIssue {
 
 		flush(&mut in_body, &mut current_comment_meta, &mut body_events, &mut current_comment_events, &mut comment_spans);
 
+		related.sort();
+		related.dedup();
 		Ok(ItemSegments {
 			comments: comment_spans,
 			blocker_events,
 			child_slices,
 			select_blockers,
+			related,
 		})
 	}
 
@@ -1818,6 +1851,7 @@ struct ItemSegments {
 	/// Child item slices (each already wrapped in a List), with their offset in the parent's events and default-pending flag.
 	child_slices: Vec<(Vec<crate::OwnedEvent>, usize, bool)>,
 	select_blockers: bool,
+	related: Vec<IssueLink>,
 }
 
 impl From<Issue> for VirtualIssue {

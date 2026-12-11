@@ -23,4 +23,4 @@ export const config = (testMatch: string, still: boolean, after?: string) =>
     ],
   });
 
-export default config("{account,chain,filter,issue,loading,share,signed_out,sort,url,workspace}.spec.ts", false, "{indicator,unreadable}.spec.ts");
+export default config("{account,chain,filter,issue,loading,share,signed_out,sort,url,workspace}.spec.ts", false, "{create,indicator,unreadable}.spec.ts");

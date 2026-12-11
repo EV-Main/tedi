@@ -11,7 +11,7 @@ use super::{
 	card::{Avatar, Faces},
 	filter,
 	icons::{Glyph, Icon},
-	kit::{IconBtn, Kbd, Menu, MenuItem},
+	kit::{Btn, IconBtn, Kbd, Menu, MenuItem, Style},
 	library::{NameForm, fork},
 	route::Go as Link,
 	sprint_panel,
@@ -472,6 +472,7 @@ pub(super) fn TopBar() -> Element {
 				IconBtn { glyph: Glyph::Menu, title: "Shelves", onclick: move |_| sheet.set(true) }
 				workspace::WorkspaceSelect {}
 				div { class: "flex-1" }
+				IconBtn { glyph: Glyph::Plus, title: "New issue", onclick: move |_| { let mut m = ctx.modal; m.set(Some(Modal::NewIssue)); } }
 				IconBtn { glyph: Glyph::Search, title: "Jump to…", onclick: move |_| { let mut p = ctx.palette; p.set(true); } }
 				if let Some(me) = ctx.me() { Avatar { login: me } }
 			}
@@ -486,6 +487,7 @@ pub(super) fn TopBar() -> Element {
 				filter::ScopeLine { scope: lens.scope.clone() }
 			}
 			div { class: "flex-1" }
+			Btn { style: Style::Ghost, glyph: Glyph::Plus, title: "New issue", onclick: move |_| { let mut m = ctx.modal; m.set(Some(Modal::NewIssue)); }, "New issue" Kbd { "c" } }
 			if let Some(band) = band {
 				span { class: "hidden h-5 items-center rounded-[var(--control-radius)] border border-border-subtle px-1.5 text-mono-s text-ink-soft md:inline-flex", title: "the arrangement live for this window's width", "{band}" }
 			}

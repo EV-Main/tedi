@@ -60,6 +60,9 @@ GQL issue (one read, `FULL_ISSUE`)           │
                                              │    later pull's unlinks are told apart by (the merge
                                              │    drops refs linked then and unlinked since)
     blocking                                 │  LinkedIssueMeta.blocking — this read only
+    relatesTo                                │  IssueContents.related, sorted. GitHub dates none of
+                                             │    its changes: a one-sided change is told off
+                                             │    consensus, as any field's
     closedByPullRequestsReferences           │  LinkedIssueMeta.prs — persisted, read-only: each
     + Connected / DisconnectedEvent          │    { url, Draft | Open | Merged | Closed }. The
                                              │    merged result always takes GitHub's list
@@ -133,6 +136,8 @@ sink(&mut self, old: Option<&Issue>)
      vs held links         dependencies/blocked_by       old's `blocked_by`. The set GitHub then
                                                          holds becomes self's `blocked_by`, for the
                                                          local sink after to persist
+  related vs old's      ─▶ addRelatesTo /                 GraphQL, by node ids read first; any repo
+                           removeRelatesTo
   labels                ─▶ PATCH issues/{n} { labels }
   assignees             ─▶ DELETE / POST                  the add/remove endpoints, not a PATCH: one
                            issues/{n}/assignees          login the repo can't take is dropped there,

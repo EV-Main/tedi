@@ -15,6 +15,7 @@ use ev_lib::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tedi_task_operations::{
+	RepoInfo,
 	github::{self, RepoHead, client::Actor},
 	reach::Reach,
 };
@@ -111,16 +112,23 @@ pub(super) struct Caller {
 	pub(super) reach: Reach,
 	/// `None`: the instance itself, ungated.
 	actor: Option<Actor>,
+	/// Those their own grant acts on, lowercased.
+	owners: BTreeSet<String>,
 }
 impl Caller {
 	pub(super) async fn of(headers: &HeaderMap) -> Result<Self> {
 		if let Viewer::Operator { .. } = &settings().viewer {
-			return Ok(Self { reach: Reach::All, actor: None });
+			return Ok(Self {
+				reach: Reach::All,
+				actor: None,
+				owners: BTreeSet::new(),
+			});
 		}
 		let nobody = || -> Result<Self> {
 			Ok(Self {
 				reach: Reach::Of(BTreeSet::new()),
 				actor: Some(Actor::try_new(None, &BTreeMap::new())?),
+				owners: BTreeSet::new(),
 			})
 		};
 		let Some(key) = signed(headers).await? else { return nobody() };
@@ -131,7 +139,17 @@ impl Caller {
 		Ok(Self {
 			reach: account.reach(),
 			actor: Some(account.actor(&connected)?),
+			owners: account.scopes.keys().cloned().collect(),
 		})
+	}
+
+	/// Refused unless what they make in `repo` is made with their own grant: the instance's would make it for anyone.
+	pub(super) fn creates_on(&self, repo: RepoInfo) -> Result<()> {
+		let owner = repo.owner().expect("a GitHub repo parses with its owner");
+		match self.actor.is_none() || self.owners.contains(&owner.to_lowercase()) {
+			true => Ok(()),
+			false => bail!("your GitHub connection doesn't reach {owner}: sign in, or install the App there"),
+		}
 	}
 
 	/// `f`, done as them.

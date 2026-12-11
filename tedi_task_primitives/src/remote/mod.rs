@@ -162,6 +162,7 @@ impl RemoteSource {
 			labels: t.labels,
 			state: t.state,
 			assignees: t.assignees,
+			related: None,
 			comments: comment_timestamps(&fetched.comments),
 		};
 		let mut identity = IssueIdentity::new_linked(
@@ -262,7 +263,7 @@ impl crate::LazyIssue<RemoteSource> for Issue {
 			return Ok(self.contents.clone());
 		}
 		let fetched = source.read(source.link.number()).await?;
-		self.contents = build_contents_from_github(source.link.project(), &fetched.issue, &fetched.comments, &fetched.timeline.blocked_by)?;
+		self.contents = build_contents_from_github(source.link.project(), &fetched.issue, &fetched.comments, &fetched.timeline)?;
 		// an identity linked before this load may hold another read's comments and links
 		match self.identity.mut_linked_issue_meta() {
 			Some(meta) => {
@@ -316,7 +317,7 @@ impl crate::LazyIssue<RemoteSource> for Issue {
 }
 /// Build IssueContents from GitHub API data.
 #[instrument(skip_all, fields(issue_number = issue.number, title = %issue.title))]
-fn build_contents_from_github(repo: RepoInfo, issue: &GithubIssue, comments: &[GithubComment], blocked_by: &[IssueLink]) -> Result<IssueContents, RemoteError> {
+fn build_contents_from_github(repo: RepoInfo, issue: &GithubIssue, comments: &[GithubComment], timeline: &github::GraphqlTimeline) -> Result<IssueContents, RemoteError> {
 	if issue.title.contains(['\n', '\r']) {
 		let report = miette::Report::new(MultilineTitle {
 			repo,
@@ -337,7 +338,7 @@ fn build_contents_from_github(repo: RepoInfo, issue: &GithubIssue, comments: &[G
 	let raw_body = issue.body.as_deref().unwrap_or(""); //IGNORED_ERROR: GitHub API null body is valid (empty issue)
 	let (body, mut blockers) = split_blockers(raw_body);
 	let named = blockers.issue_links(repo);
-	for link in blocked_by.iter().filter(|l| !named.contains(l)) {
+	for link in timeline.blocked_by.iter().filter(|l| !named.contains(l)) {
 		blockers.join(link, repo);
 	}
 
@@ -366,6 +367,7 @@ fn build_contents_from_github(repo: RepoInfo, issue: &GithubIssue, comments: &[G
 		state,
 		comments: issue_comments.into(),
 		blockers,
+		related: timeline.related.clone(),
 	})
 }
 
@@ -514,6 +516,26 @@ impl Sink<Remote> for Issue {
 				changed = true;
 			}
 			self.identity.mut_linked_issue_meta().expect("linked once created").blocked_by = linked;
+		}
+
+		let held = match old {
+			Some(old) => Some(old.contents.related.as_slice()),
+			None if created => Some([].as_slice()),
+			None => None,
+		};
+		if let Some(held) = held {
+			for (link, on) in self
+				.contents
+				.related
+				.iter()
+				.filter(|l| !held.contains(l))
+				.map(|l| (l, true))
+				.chain(held.iter().filter(|l| !self.contents.related.contains(l)).map(|l| (l, false)))
+			{
+				println!("{} #{issue_number} as related to {}...", if on { "Marking" } else { "Unmarking" }, link.shorthand(repo_info));
+				gh.relate(repo_info, issue_number, link, on).await?;
+				changed = true;
+			}
 		}
 
 		// Create pending comments sequentially (order matters)

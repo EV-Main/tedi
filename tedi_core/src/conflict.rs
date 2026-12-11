@@ -45,6 +45,10 @@ pub enum Field {
 	State,
 	Comments,
 	SubIssues,
+	/// GitHub's "relates to" links, as [`list`] renders their URLs.
+	Related,
+	/// The parent's link; empty: a top-level issue. Set by moving the issue, never by [`Field::write`].
+	Parent,
 }
 impl Field {
 	/// The one rendering a clash shows and a field edit is made against.
@@ -61,6 +65,12 @@ impl Field {
 				titles.sort();
 				titles.join("\n")
 			}
+			Field::Related => list(&issue.contents.related.iter().map(ToString::to_string).collect::<Vec<_>>()),
+			Field::Parent => match issue.identity.parent_index.index().last() {
+				None => String::new(),
+				Some(crate::IssueSelector::GitId(n)) => IssueLink::in_project(issue.repo_info(), *n).to_string(),
+				Some(pending) => panic!("a parent is numbered once its child is on GitHub, got {pending:?}"),
+			},
 		}
 	}
 
@@ -76,7 +86,8 @@ impl Field {
 				issue.contents.comments.first_mut().expect("`Comments::new` asserts the body leads").body = Events::parse(&body);
 				issue.contents.blockers = blockers;
 			}
-			Field::Comments | Field::SubIssues => return Err(FieldError::NotWritable(self)),
+			Field::Related => issue.contents.related = links(value)?,
+			Field::Comments | Field::SubIssues | Field::Parent => return Err(FieldError::NotWritable(self)),
 		}
 		Ok(())
 	}
@@ -135,11 +146,24 @@ pub enum FieldError {
 	NotWritable(Field),
 	#[error("{0:?} is no state: ` `, `x`, `-`, a progress mark or a duplicate's number")]
 	State(String),
+	#[error("{0:?} is no GitHub issue's URL")]
+	Link(String),
 }
 
 /// Inverse of [`list`].
 pub(crate) fn unlist(list: &str) -> Vec<String> {
 	list.split(", ").filter(|v| !v.is_empty()).map(str::to_string).collect()
+}
+
+/// Inverse of [`list`] over links, sorted as [`IssueContents::related`](crate::IssueContents::related) holds them.
+pub(crate) fn links(list: &str) -> Result<Vec<IssueLink>, FieldError> {
+	let mut links = unlist(list)
+		.into_iter()
+		.map(|l| IssueLink::parse(&l).filter(|l| matches!(l, IssueLink::Owned(_))).ok_or(FieldError::Link(l)))
+		.collect::<Result<Vec<_>, _>>()?;
+	links.sort();
+	links.dedup();
+	Ok(links)
 }
 
 impl std::fmt::Display for Conflict {

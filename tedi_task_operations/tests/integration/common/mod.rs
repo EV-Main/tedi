@@ -699,6 +699,9 @@ impl TestContext {
 			if !unlinked.is_empty() {
 				mock_state["unlinked"] = serde_json::Value::Array(unlinked);
 			}
+			if !state.remote_relations.is_empty() {
+				mock_state["relations"] = state.remote_relations.iter().map(|(a, b)| serde_json::json!({ "a": node(a), "b": node(b) })).collect();
+			}
 			if !sub_issues.is_empty() {
 				mock_state["sub_issues"] = serde_json::Value::Array(sub_issues);
 			}
@@ -1107,6 +1110,7 @@ pub fn timestamps_from_seed(seed: Seed) -> IssueTimestamps {
 		labels: Some(timestamp_for_field(seed, 0)),
 		state: Some(timestamp_for_field(seed, 1)),
 		assignees: Some(timestamp_for_field(seed, 2)),
+		related: None,
 		comments: vec![],
 	}
 }
@@ -1451,6 +1455,13 @@ fn add_issue_recursive(state: &mut GitState, repo_info: tedi_task_operations::Re
 		}
 	}
 
+	let this = tedi_task_operations::IssueLink::in_project(repo_info, number);
+	for other in &issue.contents.related {
+		if !state.remote_relations.iter().any(|(a, b)| (a, b) == (other, &this) || (a, b) == (&this, other)) {
+			state.remote_relations.push((this.clone(), other.clone()));
+		}
+	}
+
 	// Recursively add children (they inherit the same timestamps)
 	for child in issue.children.values() {
 		let child_number = child.git_id().expect("child issue must have number for remote mock state");
@@ -1480,6 +1491,8 @@ struct GitState {
 	remote_prs: Vec<(tedi_task_operations::IssueLink, String, String)>,
 	/// (owner, repo, pull request)
 	remote_pull_requests: Vec<(String, String, tedi_core::PullRequest)>,
+	/// "relates to", either way
+	remote_relations: Vec<(tedi_task_operations::IssueLink, tedi_task_operations::IssueLink)>,
 	/// (blocked, blocker, unlinked at)
 	remote_unlinked: Vec<(tedi_task_operations::IssueLink, tedi_task_operations::IssueLink, jiff::Timestamp)>,
 	/// (owner/repo, path, author, at, content)

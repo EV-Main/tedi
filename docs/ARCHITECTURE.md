@@ -23,7 +23,9 @@ fundamental pieces of scoped work. This is the level of precision, that day-to-d
 
 A completed issue (`[x]`) never has an open descendant: a user edit producing one is rejected, so completing a subtree means closing each of its nodes in the same save. Other close reasons (not planned, duplicate) carry no such constraint. Remote state violating it (GitHub allows it) is pulled as-is; the next edit of that tree must resolve it.
 
-Dropping a child's link from its parent detaches it, on either side: the sub-issue relation is gone, and the child lives on as a top-level issue.
+Dropping a child's link from its parent detaches it, on either side: the sub-issue relation is gone, and the child lives on as a top-level issue. Setting its parent (the board's `Field::Parent`) moves it, its tree with it: a parent of another repo, or one under it, is refused before anything is written.
+
+GitHub's "relates to" links are inherent: held under the title line (`<!-- related: url url -->`) and merged as any field.
 
 Labels follow the scheme `v_flakes/github/labels.nix` puts on every repo (`t:` type, `i:` importance 0–9, `h:` Fibonacci hours, `c:` categories, `ext:`); they are stored as the strings GitHub holds, and `tedi_core::labels` reads them typed; their colours are read from GitHub with the repo's labels, on every pull. An edit may not leave two values of `t:`, `i:` or `h:`, nor add a label its repo lacks — rejected before anything is written. Remote state breaking either is pulled as-is.
 
@@ -169,7 +171,7 @@ The lens's script ([`tedi_script`](../tedi_script/README.md)) runs in the viewer
 
 A viewer has a workspace ("ws 1") from the first open. Without one open, or with no arrangement of it for a band, nothing is shown where views go.
 
-A state of the web screen worth pointing at is in its address (`tedi_web/src/ui/route.rs`), and a move between such states is a link; picking a scope is an edit of the workspace, so it is none. An id in it names a view or workspace: a viewer's through renames, the team's by its name. A bare `/` is the workspace last selected.
+A state of the web screen worth pointing at is in its address (`tedi_web/src/ui/route.rs`), and a move between such states is a link; picking a scope is an edit of the workspace, so it is none. The workspace's search is in the address beside it: Back undoes a search, a search typed being one step. An id in it names a view or workspace: a viewer's through renames, the team's by its name. A bare `/` is the workspace last selected.
 
 ## Crates
 ```
@@ -191,13 +193,14 @@ tedi_md → tedi_core → tedi_task_primitives → tedi_task_operations → tedi
 - `tedi_task_operations` — what we *do* with issues: sync/merge/touch/conflict, sprint flows + per-sprint selection, per-issue Clockify.
 - `tedi_eval` — performance evaluation and manual-stats tracking.
 - `tedi_utils` — leaf utilities on plain data, no tedi deps. `search`: the one engine every issue search goes through ([below](#search)), and its skim picker.
-- `tedi_web` — the board in a browser (dioxus). The client (wasm, `--features web`, built by `dx`) holds every card and runs `tedi_core::board` over them; the server half (`--features server`, linked into `tedi web`) is server fns over `tedi_task_operations`, a GitHub App webhook, the periodic pull, and the client bundle. An edit is a `Modifier::Field` made against what the card showed, a comment's change against the body shown, a milestone set against the one its repo's was shown to be, a drop a move made against the state it showed; changes reach open boards as server-sent ticks. A sprint is a target of the board like any open milestone, read from the store; only its own file plans.
+- `tedi_web` — the board in a browser (dioxus). The client (wasm, `--features web`, built by `dx`) holds every card and runs `tedi_core::board` over them; the server half (`--features server`, linked into `tedi web`) is server fns over `tedi_task_operations`, a GitHub App webhook, the periodic pull, and the client bundle. An edit is a `Modifier::Field` made against what the card showed (its parent too, landing as a move), a comment's change against the body shown, a milestone set against the one its repo's was shown to be, a drop a move made against the state it showed; changes reach open boards as server-sent ticks. A sprint is a target of the board like any open milestone, read from the store; only its own file plans.
 
   Each viewer signs in with GitHub (`--origin`: where the board is served), as a user of the instance's GitHub App: `ev_lib`'s accounts hold the session, and the grant they give the App, sealed (`--seal-key`) and refreshed (`$XDG_DATA_HOME/tedi/web/accounts.sqlite`, beside the store, never in it). Their account is keyed by their GitHub id, which a rename doesn't move. What tedi keeps of them (`$XDG_DATA_HOME/tedi/web/accounts/`) is what that grant listed, pulled as them at each sign-in. Whoever is signed out is anonymous. A CLI signs in through the browser (`tedi login`, RFC 8252): a request naming no live session is answered where to.
   ```
   reach(account) = the repos its grant listed on the last pull, of the accounts the App's installations it sees; no usable grant ⇒ none
   credential(account, owner) = its grant's token where that reached owner, else the instance's
   mover(account) = its GitHub login; no usable grant ⇒ moves refused
+  creates(account, repo) = with its grant's token where that reached repo's owner, in any repo there; else refused
   anonymous = reaches none, keeps no library
   ```
   **Reach** is the privacy boundary: everyone's repos, private ones too, share one store. Every operation over the board takes what it acts on as `tedi_task_operations::reach` let it in, and the board is read, ranked and cached per reach. The **actor** (client and login) is scoped to the task over the process' own, and decides whose comment an edit is; `current_user` stays the store's identity: stored bytes don't vary by who asked. An ungated instance is its operator's alone, who reaches all, and pulls what its config's `watch` names. As a [home](#issue) it answers the same calls for a CLI, signed in with a session of its own (`tedi login`).
@@ -235,4 +238,4 @@ A pull request is the *how* of the issues it closes: no blockers, no children; w
 
 ### Local
 
-Each issue is one file under `issues/{owner}/{repo}/…`; a node with children is a directory `{n}_-_{title}/` holding `__main__.md` plus one file per child. `impl Display for Issue` is the single rendering — the exact bytes on disk, in the editor, and embedded in a sprint: title line (`- [ ] (labels, @assignees) Title`) · body · comments (folded) · `# Blockers` · child issues as `[Title](./rel.md)` links. One level only — a child is a link, and the subtree is loaded from the child files (`LazyIssue<Local>`), never from the buffer. Editing opens the real file in place; `VirtualIssue::parse` is the inverse of `Display` (a link parses to a shallow child).
+Each issue is one file under `issues/{owner}/{repo}/…`; a node with children is a directory `{n}_-_{title}/` holding `__main__.md` plus one file per child. `impl Display for Issue` is the single rendering — the exact bytes on disk, in the editor, and embedded in a sprint: title line (`- [ ] (labels, @assignees) Title`) · related · body · comments (folded) · `# Blockers` · child issues as `[Title](./rel.md)` links. One level only — a child is a link, and the subtree is loaded from the child files (`LazyIssue<Local>`), never from the buffer. Editing opens the real file in place; `VirtualIssue::parse` is the inverse of `Display` (a link parses to a shallow child).

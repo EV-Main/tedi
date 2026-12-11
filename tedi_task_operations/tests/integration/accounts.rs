@@ -17,8 +17,8 @@ const TEAM: &str = "https://github.com/o/r/issues/1";
 const PRIVATE: &str = "https://github.com/alice/priv/issues/1";
 
 /// Those that name an issue, a repo or a milestone: refused outright, not answered emptily.
-const REFUSED: [&str; 9] = [
-	"/api/edit", "/api/move", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve", "/api/reset",
+const REFUSED: [&str; 11] = [
+	"/api/edit", "/api/move", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve", "/api/reset", "/api/create", "/api/repo",
 ];
 
 /// Sends ticks that say nothing, for as long as it is listened to.
@@ -105,6 +105,8 @@ fn attempts() -> Vec<(&'static str, &'static str, Option<Value>)> {
 			"/api/milestone",
 			Some(json!({ "link": TEAM, "repo": "alice/priv", "seen": null, "new": "https://github.com/alice/priv/milestone/1" })),
 		),
+		("POST", "/api/create", Some(json!({ "issue": new_issue("alice/priv") }))),
+		("POST", "/api/repo", Some(json!({ "repo": "alice/priv" }))),
 		("POST", "/api/thread", Some(json!({ "link": link }))),
 		("POST", "/api/comment", Some(json!({ "link": link, "edit": { "Add": { "body": "x" } } }))),
 		("POST", "/api/review", Some(json!({ "link": link, "reviewer": "bob", "on": true }))),
@@ -166,6 +168,48 @@ fn what_one_account_brings_is_out_of_anothers_reach() {
 		json!([]),
 		"alice reaches it all along"
 	);
+}
+
+fn new_issue(repo: &str) -> Value {
+	json!({ "repo": repo, "title": "Fresh", "body": "", "labels": [], "assignees": [], "milestones": [], "parent": null, "blocked_by": [], "related": [] })
+}
+
+#[test]
+fn an_issue_is_created_with_its_viewers_own_grant_in_a_repo_the_board_holds_nothing_of() {
+	let ctx = TestContext::build();
+	ctx.remote_labels("alice", "fresh", &["bug"]);
+	seed(&ctx);
+	let (_server, port) = with_alice(&ctx);
+	ctx.remote_tokens(&[("ka", "alice", &["alice/priv", "o/r", "alice/fresh"]), ("kb", "bob", &[]), ("kc", "carol", &["alice/priv"])]); // granted since her last pull
+
+	assert_eq!(
+		post(port, "alice", "/api/repo", json!({ "repo": "alice/fresh" }))["colors"]
+			.as_object()
+			.unwrap()
+			.keys()
+			.collect::<Vec<_>>(),
+		["bug"]
+	);
+	assert_eq!(
+		post(port, "alice", "/api/create", json!({ "issue": new_issue("alice/fresh") })),
+		"https://github.com/alice/fresh/issues/1"
+	);
+	until("it shows on her board", || board(port, "alice").contains("Fresh"));
+	assert_eq!(
+		post(port, "alice", "/api/thread", json!({ "link": "https://github.com/alice/fresh/issues/1" }))["author"],
+		"alice"
+	);
+
+	for (user, repo, why) in [
+		(Some("alice"), "x/y", "doesn't reach x"),
+		(Some("alice"), "alice/hidden", "no repo your GitHub connection reaches"),
+		(Some("bob"), "alice/fresh", "doesn't reach alice"),
+		(None, "alice/fresh", "doesn't reach alice"),
+	] {
+		let (status, said) = call(port, "POST", "/api/create", user, Some(json!({ "issue": new_issue(repo) })));
+		assert!(status != 200 && said.contains(why), "{user:?} in {repo}: {said}");
+	}
+	assert_eq!(ctx.github_calls().iter().filter(|c| c.starts_with("create_issue")).count(), 1);
 }
 
 #[test]
