@@ -39,6 +39,9 @@ const ENV_MOCK_CALL_LOG: &str = "tedi_MOCK_CALL_LOG";
 const FIRST_ISSUE_ID: u64 = 1000;
 const FIRST_COMMENT_ID: u64 = 5000;
 
+/// An issue, by its repo and number.
+type Node = (RepoKey, u64);
+
 /// Someone the mock's GitHub knows, by the user token it is acted with.
 pub struct MockPerson {
 	pub id: u64,
@@ -288,6 +291,12 @@ impl MockGithubClient {
 					}
 				}
 			}
+			if let Some(arr) = state.get("relations").and_then(|v| v.as_array()) {
+				let mut relations = self.relations.lock().unwrap();
+				for r in arr {
+					relations.push((node(r, "a")?, node(r, "b")?));
+				}
+			}
 			if let Some(arr) = state.get("transferred").and_then(|v| v.as_array()) {
 				let mut transferred = self.transferred.lock().unwrap();
 				for t in arr {
@@ -510,6 +519,7 @@ impl MockGithubClient {
 		let dependency = |d: &MockDependency| json!({ "blocked": node(&d.blocked), "blocker": node(&d.blocker), "at": ts(d.at) });
 		let dependencies: Vec<Value> = self.dependencies.lock().unwrap().iter().map(dependency).collect();
 		let unlinked: Vec<Value> = self.unlinked.lock().unwrap().iter().map(dependency).collect();
+		let relations: Vec<Value> = self.relations.lock().unwrap().iter().map(|(a, b)| json!({ "a": node(a), "b": node(b) })).collect();
 		let mut prs: Vec<Value> = Vec::new();
 		for (issue, linked) in self.prs.lock().unwrap().iter() {
 			for pr in linked {
@@ -562,7 +572,7 @@ impl MockGithubClient {
 
 		let state = json!({
 			"issues": issues, "sub_issues": sub_issues, "comments": comments, "dependencies": dependencies, "unlinked": unlinked,
-			"prs": prs, "pull_requests": pull_requests, "transferred": transferred, "labels": labels, "milestones": milestones,
+			"relations": relations, "prs": prs, "pull_requests": pull_requests, "transferred": transferred, "labels": labels, "milestones": milestones,
 			"files": files, "proposals": proposals, "renames": renames, "tokens": *self.tokens.lock().unwrap(),
 		});
 		// renamed into place, so another process never reads it half-written
@@ -598,6 +608,7 @@ impl MockGithubClient {
 			std::mem::swap(&mut *held.labels.lock().unwrap(), &mut *with.labels.lock().unwrap());
 			std::mem::swap(&mut *held.dependencies.lock().unwrap(), &mut *with.dependencies.lock().unwrap());
 			std::mem::swap(&mut *held.unlinked.lock().unwrap(), &mut *with.unlinked.lock().unwrap());
+			std::mem::swap(&mut *held.relations.lock().unwrap(), &mut *with.relations.lock().unwrap());
 			std::mem::swap(&mut *held.prs.lock().unwrap(), &mut *with.prs.lock().unwrap());
 			std::mem::swap(&mut *held.pull_requests.lock().unwrap(), &mut *with.pull_requests.lock().unwrap());
 			std::mem::swap(&mut *held.renames.lock().unwrap(), &mut *with.renames.lock().unwrap());
@@ -734,6 +745,18 @@ impl MockGithubClient {
 				linked_at,
 			)
 		};
+		let mut related: Vec<crate::IssueLink> = self
+			.relations
+			.lock()
+			.unwrap()
+			.iter()
+			.filter_map(|(a, b)| match (a == &this, b == &this) {
+				(true, _) => Some(b.0.link(b.1)),
+				(_, true) => Some(a.0.link(a.1)),
+				_ => None,
+			})
+			.collect();
+		related.sort();
 		Ok(FetchedIssue {
 			issue: self.convert_issue_data(key, &data),
 			comments,
@@ -747,6 +770,7 @@ impl MockGithubClient {
 				assignees: data.assignees_timestamp,
 				blocked_by,
 				blocking,
+				related,
 				prs: self.prs.lock().unwrap().get(&this).cloned().unwrap_or_default(),
 			},
 			// an untimed mock issue: older than any cursor, which lists it anyway
@@ -835,6 +859,9 @@ pub struct MockState {
 
 	/// `blocked by` links removed on Github: their removal event stamps the blocked issue
 	unlinked: Mutex<Vec<MockDependency>>,
+
+	/// "relates to" links, across repos: each end shows the other
+	relations: Mutex<Vec<(Node, Node)>>,
 
 	/// Pull requests referencing an issue
 	prs: Mutex<HashMap<(RepoKey, u64), Vec<crate::LinkedPr>>>,
@@ -1343,6 +1370,28 @@ impl GithubClient for MockGithubClient {
 			));
 		}
 		drop(dependencies);
+		self.persist();
+		Ok(())
+	}
+
+	async fn relate(&self, repo: RepoInfo, issue_number: u64, related: &crate::IssueLink, on: bool) -> Result<(), GithubError> {
+		self.log_call(&format!("relate({repo}#{issue_number}, {}, {on})", related.shorthand(repo)));
+		let this = (RepoKey::from(repo), issue_number);
+		let other = (RepoKey::from(related.project()), related.number());
+		for (key, n) in [&this, &other] {
+			if !self.issues.lock().unwrap().get(key).is_some_and(|m| m.contains_key(n)) {
+				return Err(GithubError::new_api(reqwest::StatusCode::NOT_FOUND, format!("no issue #{n} in {key:?}"), "relate".into()));
+			}
+		}
+		let mut relations = self.relations.lock().unwrap();
+		let at = relations.iter().position(|(a, b)| (a, b) == (&this, &other) || (a, b) == (&other, &this));
+		match (at, on) {
+			(None, true) => relations.push((this, other)),
+			(Some(at), false) => _ = relations.remove(at),
+			(Some(_), true) => return Err(GithubError::new_api(reqwest::StatusCode::UNPROCESSABLE_ENTITY, "already related".into(), "relate".into())),
+			(None, false) => return Err(GithubError::new_api(reqwest::StatusCode::NOT_FOUND, "not related".into(), "relate".into())),
+		}
+		drop(relations);
 		self.persist();
 		Ok(())
 	}

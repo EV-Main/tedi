@@ -10,7 +10,7 @@ const card = (page: Page) => page.locator('a[href*="issue=service-arb/"]').first
 
 test("a bare address is the screen as left, then names it", async ({ page }) => {
   await page.goto("/");
-  await expect.poll(() => at(page)).toMatch(/^\/view\/\w{8}\?ws=\w{8}$/);
+  await expect.poll(() => at(page)).toMatch(/^\/view\/\w{8}\?ws=\w{8}(&q=[^&]+)?$/);
   await expect(tab(page, "Release checklist")).toBeVisible();
 });
 
@@ -103,6 +103,28 @@ test("a workspace is in the query, and a scope picked in it is an edit, not a mo
   await page.goBack();
   await expect.poll(() => at(page)).toBe(before);
   await expect(scope).toContainText("repo:service-arb/*");
+});
+
+test("the search is in the address: a search typed is one step Back, as is a facet picked", async ({ page }) => {
+  await page.goto("/");
+  await expect.poll(() => at(page)).toMatch(/ws=/);
+  const before = await at(page);
+  const search = page.getByRole("textbox", { name: "Search", exact: true });
+  const was = await search.inputValue();
+  await search.press("End");
+  await search.pressSequentially(`${was ? " " : ""}alerting`);
+  const typed = `${was ? `${was} ` : ""}alerting`;
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe(typed);
+  const searched = await at(page);
+  await page.goBack();
+  await expect.poll(() => at(page)).toBe(before);
+  await expect(search).toHaveValue(was);
+  await page.goForward();
+  await expect.poll(() => at(page)).toBe(searched);
+  await expect(search).toHaveValue(typed);
+  await page.reload();
+  await expect(search).toHaveValue(typed);
+  expect(await at(page)).toBe(searched);
 });
 
 test("an address with a scope of its own is none", async ({ page }) => {

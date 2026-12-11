@@ -79,6 +79,18 @@ impl std::str::FromStr for RepoInfo {
 	}
 }
 
+impl serde::Serialize for RepoInfo {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(self)
+	}
+}
+
+impl<'de> serde::Deserialize<'de> for RepoInfo {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		String::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
+	}
+}
+
 impl From<(&str, &str)> for RepoInfo {
 	fn from((owner, repo): (&str, &str)) -> Self {
 		Self::new(owner, repo)

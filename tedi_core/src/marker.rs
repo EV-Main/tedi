@@ -211,9 +211,14 @@ pub enum Marker {
 	FoldStart(FoldLevel),
 	/// Task-view fold end: `<!--}}}1-->`, on its own line after the component's last content line.
 	FoldEnd(FoldLevel),
+	/// GitHub's "relates to" links: `<!-- related: url url -->`, on the line after the title.
+	Related(Vec<IssueLink>),
 }
 
 impl Marker {
+	/// What a [`Marker::Related`]'s comment opens with.
+	pub const RELATED: &str = "related:";
+
 	/// Decode a marker from a string.
 	/// For BlockersSection, the entire line (after trimming) must match.
 	/// For other markers, decodes the HTML comment content.
@@ -253,6 +258,14 @@ impl Marker {
 		// Decodes to Header format for consistency
 		if lower == "blockers" || lower == "blocker" {
 			return Some(Marker::BlockersSection(Header::new(1, "Blockers")));
+		}
+
+		if let Some(links) = inner.strip_prefix(Self::RELATED) {
+			return links
+				.split_whitespace()
+				.map(|l| IssueLink::parse(l).filter(|l| matches!(l, IssueLink::Owned(_))))
+				.collect::<Option<_>>()
+				.map(Marker::Related);
 		}
 
 		// New comment
@@ -310,6 +323,7 @@ impl Marker {
 			Marker::OmittedEnd => format!("<!--,{FOLD_CLOSE}-->"),
 			Marker::FoldStart(level) => format!("<!--{FOLD_OPEN}{level}-->"),
 			Marker::FoldEnd(level) => format!("<!--{FOLD_CLOSE}{level}-->"),
+			Marker::Related(links) => format!("<!-- {} {} -->", Self::RELATED, links.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")),
 		}
 	}
 }

@@ -50,7 +50,8 @@ use tilers::dioxus::{
 
 use crate::api::{self, Arrangement, Item, Joined, Lens, Library, LibraryEdit, Role, Setup, Tick, View, ViewPart, Workspace, WorkspacePart};
 
-const HELP: [(&str, &str); 7] = [
+const HELP: [(&str, &str); 8] = [
+	("⌥/", "every key bound where focus is"),
 	("⌘K", "jump to a view, scope, sprint or issue"),
 	("⇧⏎", "in the palette: open in a new tile"),
 	("⇧-click", "a facet value or a card's chip: rule it out of the workspace"),
@@ -1028,6 +1029,7 @@ enum Modal {
 	Help,
 	/// The viewer's object as a pull request on the team's config.
 	Propose(Item),
+	NewIssue,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1334,7 +1336,7 @@ fn Shell() -> Element {
 		Modals {}
 		palette::Palette {}
 		toast::Toasts {}
-		ev_lib::uikit_dioxus::PageKeys { help: ev_lib::keymap::Chord { key: "?", ctrl: false, alt: false, meta: false }.into() }
+		ev_lib::uikit_dioxus::PageKeys { help: ev_lib::keymap::Chord { key: "/", ctrl: false, alt: true, meta: false }.into() }
 	}
 }
 
@@ -1680,6 +1682,25 @@ fn TileActions(tile: Tile) -> Element {
 #[component]
 fn Modals() -> Element {
 	let ctx = use_context::<Ctx>();
+	use_binding(
+		move || ev_lib::keymap::Binding {
+			on: ev_lib::keymap::Chord {
+				key: "c",
+				ctrl: false,
+				alt: false,
+				meta: false,
+			}
+			.into(),
+			node: ev_lib::keymap::Node::Run {
+				id: "new-issue".into(),
+				command: Leaf::new("New issue", move || {
+					let mut m = ctx.modal;
+					m.set(Some(Modal::NewIssue));
+				}),
+			},
+		},
+		Some(Where::Root),
+	);
 	let close = move |v: bool| {
 		if !v {
 			let mut m = ctx.modal;
@@ -1693,6 +1714,7 @@ fn Modals() -> Element {
 				None => rsx! {},
 				Some(Modal::Scope(editing)) => rsx! { scope::ScopeEditor { key: "{editing:?}", editing, on_done: move |()| close(false) } },
 				Some(Modal::Propose(item)) => rsx! { library::Propose { key: "{item:?}", item } },
+				Some(Modal::NewIssue) => rsx! { issue::NewIssue { onclose: move |()| close(false) } },
 				Some(Modal::Help) => rsx! {
 					Dialog { open: true, on_open_change: close,
 						DialogContent { class: "flex flex-col gap-3 sm:max-w-md",

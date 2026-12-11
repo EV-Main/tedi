@@ -16,6 +16,6 @@ defineFigmaSuite(
   ],
   {
     hide: ["#__dx-toast"], // the debug bundle's
-    exclude: [/[?&]issue=/, new RegExp(`^/.+\\?(?!${LEFT}$)`), /^\/\?(?!ws=\w+$)/],
+    exclude: [/[?&]issue=/, new RegExp(`^/.+\\?(?!${LEFT}(&q=[^&]*)?$)`), /^\/\?(?!ws=\w+(&q=[^&]*)?$)/],
   },
 );

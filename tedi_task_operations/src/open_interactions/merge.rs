@@ -103,6 +103,10 @@ impl Merge for Issue {
 			self.contents.assignees = other.contents.assignees.clone();
 		}
 
+		if dominated_by(self_ts.related, other_ts.related) {
+			self.contents.related = other.contents.related.clone();
+		}
+
 		// Merge comments (excluding body which is first comment)
 		// Compare using max timestamp from each side's comment timestamps
 		let self_comments_ts = self_ts.comments.iter().max().copied();
@@ -224,6 +228,7 @@ mod tests {
 			labels: Some(ts),
 			state: Some(ts),
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 		let linked = make_linked_issue("test", 1, timestamps);
@@ -243,6 +248,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 		let new_timestamps = IssueTimestamps {
@@ -251,6 +257,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 
@@ -273,6 +280,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 		let old_timestamps = IssueTimestamps {
@@ -281,6 +289,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 
@@ -303,6 +312,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 
@@ -326,6 +336,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 		let old_timestamps = IssueTimestamps {
@@ -334,6 +345,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 
@@ -355,6 +367,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 
@@ -377,6 +390,7 @@ mod tests {
 			labels: None,
 			state: None,
 			assignees: None,
+			related: None,
 			comments: vec![],
 		};
 

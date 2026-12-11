@@ -85,10 +85,38 @@ test("Esc on an open key scope closes the scope, not the floating panel the keys
   await expect(panel).toBeVisible();
 });
 
-test("? lists every key bound, the issue's among them", async ({ page }) => {
+test("a sidebar head is a menu as a whole, and the labels' prefixes are its sections", async ({ page }) => {
+  const panel = await open(page, "isolate alerting mechanics");
+  await panel.getByText("assignees", { exact: true }).click();
+  await expect(page.getByPlaceholder("Assign…")).toBeFocused();
+  await page.keyboard.press("Escape");
+  for (const prefix of ["h", "i", "t"]) await expect(panel.getByRole("button", { name: "Label" }).filter({ hasText: new RegExp(`^${prefix}$`) })).toBeVisible();
+  for (const gone of ["importance", "hours", "milestones"]) await expect(panel.getByText(gone, { exact: true })).toHaveCount(0);
+  await expect(panel.getByText("parents", { exact: true })).toBeVisible();
+});
+
+test("Alt+Shift+P adds a parent, b r an issue it relates to", async ({ page }) => {
   const panel = await open(page, "isolate alerting mechanics");
   await panel.hover();
-  await page.keyboard.press("?");
+  await page.keyboard.press("Alt+Shift+P");
+  await expect(page.getByPlaceholder("Add parent…")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await panel.hover();
+  await page.keyboard.press("b");
+  await expect(page.locator('[data-slot="key-hint"]')).toContainText("Add relates to");
+  await page.keyboard.press("r");
+  const search = page.getByPlaceholder("Add relates to…");
+  await expect(search).toBeFocused();
+  await search.fill("check interactions");
+  await search.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("link", { name: /#28 check interactions around clicking on map/ })).toBeVisible();
+});
+
+test("Alt+/ lists every key bound, the issue's among them", async ({ page }) => {
+  const panel = await open(page, "isolate alerting mechanics");
+  await panel.hover();
+  await page.keyboard.press("Alt+/");
   const help = page.getByRole("dialog");
-  for (const label of ["Assignees", "Labels", "Milestones", "Mark as blocked by", "Mark as blocking", "Quote reply"]) await expect(help).toContainText(label);
+  for (const label of ["Assignees", "Labels", "Set milestone", "Add parent", "Mark as blocked by", "Mark as blocking", "Add relates to", "Quote reply", "New issue"]) await expect(help).toContainText(label);
 });

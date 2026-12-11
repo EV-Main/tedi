@@ -333,7 +333,7 @@ pub(crate) async fn unsynced(issue: &Issue) -> Result<bool> {
 
 /// Labels the edit added that the repo lacks, as the error naming them. The cached label list is
 /// refreshed once before a label counts as missing: it can only lack ones created since.
-async fn check_repo_labels(before: &Issue, after: &Issue) -> Result<Result<(), String>> {
+pub(crate) async fn check_repo_labels(before: &Issue, after: &Issue) -> Result<Result<(), String>> {
 	fn added<'a>(before: Option<&Issue>, after: &'a Issue, out: &mut Vec<&'a str>) {
 		out.extend(
 			after
@@ -367,16 +367,17 @@ async fn check_repo_labels(before: &Issue, after: &Issue) -> Result<Result<(), S
 	})
 }
 
+/// `issue`'s subtree placed under `parent_index`.
+pub(crate) fn rehome(issue: &mut Issue, parent_index: IssueIndex) {
+	issue.identity.parent_index = parent_index;
+	let child_index = issue.identity.child_parent_index().expect("stored issues are numbered");
+	for child in issue.children.values_mut() {
+		rehome(child, child_index);
+	}
+}
+
 /// Linked children of `before` that `after` no longer holds were detached: they live on as top-level issues.
 async fn rehome_detached(before: &Issue, after: &Issue) -> Result<()> {
-	fn rehome(issue: &mut Issue, parent_index: IssueIndex) {
-		issue.identity.parent_index = parent_index;
-		let child_index = issue.identity.child_parent_index().expect("stored issues are numbered");
-		for child in issue.children.values_mut() {
-			rehome(child, child_index);
-		}
-	}
-
 	for (selector, old) in &before.children {
 		match after.children.get(selector) {
 			Some(kept) => Box::pin(rehome_detached(old, kept)).await?,
@@ -553,25 +554,34 @@ mod core {
 			return;
 		}
 		let node = local.identity.link().expect("on the remote, so linked").clone();
-		let found: Vec<Clash> = [Field::Title, Field::Labels, Field::Assignees, Field::Body, Field::State, Field::Comments, Field::SubIssues]
-			.into_iter()
-			.filter(|field| !since_base || *field != Field::SubIssues)
-			.filter_map(|field| {
-				let (l, b, r) = (field.read(local), base.map(|b| field.read(b)), field.read(remote));
-				let differs = match since_base {
-					true => clash(&l, b.as_ref().expect("checked above"), &r),
-					// a body can differ below what its rendering shows
-					false => l != r || (field == Field::Body && local.body() != remote.body()),
-				};
-				differs.then(|| Clash {
-					node: node.clone(),
-					field,
-					consensus: b,
-					local: l,
-					remote: r,
-				})
+		let found: Vec<Clash> = [
+			Field::Title,
+			Field::Labels,
+			Field::Assignees,
+			Field::Body,
+			Field::State,
+			Field::Comments,
+			Field::Related,
+			Field::SubIssues,
+		]
+		.into_iter()
+		.filter(|field| !since_base || *field != Field::SubIssues)
+		.filter_map(|field| {
+			let (l, b, r) = (field.read(local), base.map(|b| field.read(b)), field.read(remote));
+			let differs = match since_base {
+				true => clash(&l, b.as_ref().expect("checked above"), &r),
+				// a body can differ below what its rendering shows
+				false => l != r || (field == Field::Body && local.body() != remote.body()),
+			};
+			differs.then(|| Clash {
+				node: node.clone(),
+				field,
+				consensus: b,
+				local: l,
+				remote: r,
 			})
-			.collect();
+		})
+		.collect();
 		if !found.is_empty() {
 			out.push(Found {
 				index: local.full_index(),
@@ -635,10 +645,11 @@ mod core {
 					to.contents.comments = from.contents.comments.clone();
 					to.contents.comments[0] = body;
 				}
-				Field::SubIssues => unreachable!("structure is merged by selector, not copied"),
+				Field::Related => to.contents.related = from.contents.related.clone(),
+				Field::SubIssues | Field::Parent => unreachable!("structure is merged by selector, not copied"),
 			}
 		}
-		for field in [Field::Title, Field::Labels, Field::Assignees, Field::Body, Field::State, Field::Comments] {
+		for field in [Field::Title, Field::Labels, Field::Assignees, Field::Body, Field::State, Field::Comments, Field::Related] {
 			let b = field.read(base);
 			match (field.read(local) == b, field.read(remote) == b) {
 				(true, false) => {

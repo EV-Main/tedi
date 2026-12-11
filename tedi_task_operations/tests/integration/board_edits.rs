@@ -1,6 +1,8 @@
 //! What the board's issue tab edits past an issue's own fields: the milestones it sits in, its comments, a pull
 //! request's reviewers.
 
+use std::path::Path;
+
 use serde_json::json;
 use tedi_core::PrState;
 
@@ -279,4 +281,206 @@ fn the_board_carries_who_a_repos_issues_go_to() {
 	pulled(&ctx, |_| {});
 	let (_server, port) = serve(&ctx, BOARD, &[]);
 	assert_eq!(board(port)["assignable"]["o/r"], json!(["mock_user"]));
+}
+
+/// `#1` holding `#3`, and `#2`, stored.
+fn tree(ctx: &TestContext) {
+	ctx.remote(
+		&parse_virtual("- [ ] Task 1 <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n\n  - [ ] Task 3 <!-- @mock_user https://github.com/o/r/issues/3 -->\n    child body\n"),
+		Some(Seed::new(0)),
+	);
+	ctx.remote(&parse_virtual("- [ ] Task 2 <!-- @mock_user https://github.com/o/r/issues/2 -->\n  body\n"), Some(Seed::new(0)));
+	pull(ctx);
+}
+
+fn edit(port: u16, n: u64, field: &str, seen: &str, new: &str) -> serde_json::Value {
+	let link = format!("https://github.com/o/r/issues/{n}");
+	let (status, body) = call(
+		port,
+		"POST",
+		"/api/edit",
+		None,
+		Some(json!({ "link": link, "edits": [{ "field": field, "seen": seen, "new": new }] })),
+	);
+	assert_eq!(status, 200, "{body}");
+	serde_json::from_str(&body).unwrap()
+}
+
+fn card(port: u16, n: u64) -> serde_json::Value {
+	let link = format!("https://github.com/o/r/issues/{n}");
+	board(port)["cards"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|c| c["link"] == link)
+		.unwrap_or_else(|| panic!("no card {link}"))
+		.clone()
+}
+
+/// Each file `o/r` stores, its parents' dirs before it.
+fn files(ctx: &TestContext) -> String {
+	fn walk(dir: &Path, at: &str, out: &mut Vec<String>) {
+		for entry in std::fs::read_dir(dir).unwrap() {
+			let entry = entry.unwrap();
+			let name = format!("{at}{}", entry.file_name().to_string_lossy());
+			match entry.file_type().unwrap().is_dir() {
+				true => walk(&entry.path(), &format!("{name}/"), out),
+				false if !name.ends_with(".json") => out.push(name),
+				false => {}
+			}
+		}
+	}
+	let mut out = Vec::new();
+	walk(&ctx.xdg.data_dir().join("issues/o/r"), "", &mut out);
+	out.sort();
+	out.join("\n")
+}
+
+fn sub_issue_calls(ctx: &TestContext) -> String {
+	ctx.github_calls().into_iter().filter(|c| c.contains("sub_issue(")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_sub_issue_moves_to_another_parent_then_to_the_top_and_back_under() {
+	let ctx = TestContext::build();
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+	let (one, two) = ("https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2");
+
+	assert_eq!(edit(port, 3, "parent", one, two), "Landed");
+	assert_eq!(card(port, 3)["parent"], two);
+	let under_two = files(&ctx);
+	assert_eq!(edit(port, 3, "parent", two, ""), "Landed");
+	assert_eq!(card(port, 3)["parent"], serde_json::Value::Null);
+	let top = files(&ctx);
+	assert_eq!(edit(port, 2, "parent", "", one), "Landed");
+	assert_eq!(card(port, 2)["parent"], one);
+	insta::assert_snapshot!(format!("{under_two}\n---\n{top}\n---\n{}\n---\n{}", files(&ctx), sub_issue_calls(&ctx)), @"
+	1_-_Task_1.md
+	2_-_Task_2/3_-_Task_3.md
+	2_-_Task_2/__main__.md
+	---
+	1_-_Task_1.md
+	2_-_Task_2.md
+	3_-_Task_3.md
+	---
+	1_-_Task_1/2_-_Task_2.md
+	1_-_Task_1/__main__.md
+	3_-_Task_3.md
+	---
+	remove_sub_issue(o, r, parent=1, child_id=1001)
+	add_sub_issue(o, r, parent=2, child_id=1001)
+	remove_sub_issue(o, r, parent=2, child_id=1001)
+	add_sub_issue(o, r, parent=1, child_id=1002)
+	");
+}
+
+#[test]
+fn a_move_that_would_loop_or_leave_its_repo_is_refused_before_github_hears_of_it() {
+	let ctx = TestContext::build();
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+
+	let under_child = edit(port, 1, "parent", "", "https://github.com/o/r/issues/3");
+	assert!(under_child["Rejected"].as_str().is_some_and(|why| why.contains("own itself")), "{under_child}");
+	let elsewhere = edit(port, 2, "parent", "", "https://github.com/o/s/issues/7");
+	assert!(elsewhere["Rejected"].as_str().is_some_and(|why| why.contains("another repo")), "{elsewhere}");
+	assert_eq!(sub_issue_calls(&ctx), "");
+}
+
+#[test]
+fn a_move_against_a_parent_it_left_is_a_conflict() {
+	let ctx = TestContext::build();
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+
+	let moved_on = edit(port, 3, "parent", "", "https://github.com/o/r/issues/2");
+	assert_eq!(moved_on["Conflict"]["clashes"][0]["field"], "parent", "{moved_on}");
+	assert_eq!(card(port, 3)["parent"], "https://github.com/o/r/issues/1");
+	assert_eq!(sub_issue_calls(&ctx), "");
+}
+
+#[test]
+fn a_relation_set_on_the_board_shows_at_both_ends() {
+	let ctx = TestContext::build();
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+
+	assert_eq!(edit(port, 1, "related", "", "https://github.com/o/r/issues/2"), "Landed");
+	assert_eq!(card(port, 1)["related"], json!(["https://github.com/o/r/issues/2"]));
+	assert_eq!(card(port, 2)["related"], json!(["https://github.com/o/r/issues/1"]));
+}
+
+fn create(port: u16, issue: serde_json::Value) -> (u16, String) {
+	call(port, "POST", "/api/create", None, Some(json!({ "issue": issue })))
+}
+
+fn new_issue(labels: &[&str]) -> serde_json::Value {
+	json!({
+		"repo": "o/r", "title": "New", "body": "made here", "labels": labels, "assignees": ["mock_user"],
+		"milestones": ["https://github.com/o/r/milestone/1"], "parent": "https://github.com/o/r/issues/1",
+		"blocked_by": ["https://github.com/o/r/issues/2"], "related": ["https://github.com/o/r/issues/2"],
+	})
+}
+
+#[test]
+fn an_issue_is_created_with_all_the_board_sets_on_it() {
+	let ctx = TestContext::build();
+	ctx.remote_labels("o", "r", &["bug"]);
+	ctx.remote_milestone("o/r", 1, "v1", "ship it", &[]);
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+
+	let (status, body) = create(port, new_issue(&["bug"]));
+	assert_eq!(status, 200, "{body}");
+	let link: String = serde_json::from_str(&body).unwrap();
+	let n: u64 = link.rsplit('/').next().unwrap().parse().unwrap();
+	let made = card(port, n);
+	insta::assert_snapshot!(
+		format!("{link}\n{} {} {} {} {} {}", made["title"], made["labels"], made["assignees"], made["parent"], made["blocked_by"], made["related"]),
+		@r#"
+	https://github.com/o/r/issues/4
+	"New" ["bug"] ["mock_user"] "https://github.com/o/r/issues/1" ["https://github.com/o/r/issues/2"] ["https://github.com/o/r/issues/2"]
+	"#
+	);
+	assert!(
+		board(port)["targets"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.any(|t| t["title"] == "v1" && t["nodes"].as_array().unwrap().contains(&json!(link))),
+		"put in its milestone"
+	);
+	let calls: Vec<String> = ctx
+		.github_calls()
+		.into_iter()
+		.filter(|c| {
+			["create_issue", "set_labels", "set_assignees", "sub_issue", "blocked_by", "relate", "set_issue_milestone"]
+				.iter()
+				.any(|k| c.contains(k))
+		})
+		.collect();
+	insta::assert_snapshot!(calls.join("\n"), @r#"
+	create_issue(o, r, New, "made here\n# Blockers\n- #2")
+	set_labels(o, r, 4, ["bug"])
+	set_assignees(o, r, 4, ["mock_user"])
+	add_sub_issue(o, r, parent=1, child_id=1003)
+	add_blocked_by(o/r#4, blocker=o/r#2)
+	relate(o/r#4, #2, true)
+	set_issue_milestone(o, r, 4, Some(1))
+	"#);
+}
+
+#[test]
+fn an_issue_with_a_label_its_repo_lacks_is_refused_before_anything_is_created() {
+	let ctx = TestContext::build();
+	ctx.remote_labels("o", "r", &["bug"]);
+	ctx.remote_milestone("o/r", 1, "v1", "ship it", &[]);
+	tree(&ctx);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+
+	let (status, body) = create(port, new_issue(&["nope"]));
+	assert_ne!(status, 200, "{body}");
+	assert!(body.contains("no label nope"), "{body}");
+	assert!(!ctx.github_calls().iter().any(|c| c.starts_with("create_issue")), "{:?}", ctx.github_calls());
 }

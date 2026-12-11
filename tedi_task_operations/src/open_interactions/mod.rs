@@ -16,4 +16,4 @@ pub use milestone::{BodyWrite, MilestoneModifier, modify_and_sync_milestone, pul
 // Re-export sync types for blocker interaction
 #[allow(unused_imports)]
 pub use sync::{MergeMode, Modifier, ModifyResult, Side, SyncMode, SyncOptions, modify_and_sync_issue, pull_issues};
-pub(crate) use sync::{apply_edited_buffer, fetch_and_store_missing, fetch_remote, merge_with_remote, unsynced};
+pub(crate) use sync::{apply_edited_buffer, check_repo_labels, fetch_and_store_missing, fetch_remote, merge_with_remote, rehome, unsynced};

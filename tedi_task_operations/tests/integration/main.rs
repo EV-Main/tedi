@@ -19,6 +19,7 @@ mod linked_prs;
 mod login;
 mod pull;
 mod pull_requests;
+mod related;
 mod reset_conflict;
 mod search;
 mod selected;

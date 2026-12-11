@@ -280,11 +280,11 @@ impl Buffer {
 
 	fn edit(&mut self, field: Field, value: String) -> Result<(), String> {
 		match field {
-			Field::Title | Field::Labels | Field::Assignees | Field::Body | Field::State => {
+			Field::Title | Field::Labels | Field::Assignees | Field::Body | Field::State | Field::Related => {
 				self.edits.push((field, value));
 				Ok(())
 			}
-			Field::Comments | Field::SubIssues => Err(format!("{field} is not edited as a field")),
+			Field::Comments | Field::SubIssues | Field::Parent => Err(format!("{field} is not edited by a hook")),
 		}
 	}
 }
@@ -297,7 +297,8 @@ fn read(field: Field, card: &Card) -> String {
 		Field::Assignees => list(&card.assignees),
 		Field::Body => card.body.clone(),
 		Field::State => card.state.to_checkbox_contents(),
-		Field::Comments | Field::SubIssues => unreachable!("buffered only once checked writable"),
+		Field::Related => list(&card.related.iter().map(ToString::to_string).collect::<Vec<_>>()),
+		Field::Comments | Field::SubIssues | Field::Parent => unreachable!("buffered only once checked writable"),
 	}
 }
 

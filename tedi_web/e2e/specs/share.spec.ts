@@ -16,7 +16,7 @@ const row = (page: Page, name: string) => page.locator("aside").getByRole("link"
 
 test("a workspace shared by its address is one its writers edit live, its readers watch, and everyone on it shows on its row", async ({ page, browser, baseURL }) => {
   await page.goto("/");
-  await expect.poll(() => page.evaluate(() => location.search)).toMatch(/^\?ws=\w{8}$/);
+  await expect.poll(() => page.evaluate(() => location.search)).toMatch(/^\?ws=\w{8}(&q=[^&]+)?$/);
   const name = (await named(page).textContent())!.trim();
   const { viewer } = await (await page.request.get("/api/setup")).json();
   const address = `/?ws=${viewer}/${new URL(page.url()).searchParams.get("ws")}`; // what "Copy link" copies

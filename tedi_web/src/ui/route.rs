@@ -1,17 +1,18 @@
 //! The address bar. What is on screen reads as an address, and an address moves the screen:
 //! `/view/<id>`, `/sprint/<owner>/<repo>/<n>`, `/library/<at>` is the panel last brought up;
-//! `?issue=owner/repo/n` the floating issues, the shown one last; `ws=<id>` the workspace, its lens with it.
+//! `?issue=owner/repo/n` the floating issues, the shown one last; `ws=<id>` the workspace, its lens with it;
+//! `q=` the search it is run with.
 
 use std::{fmt, str::FromStr};
 
 use dioxus::{core::spawn_forever, prelude::*};
 use futures::StreamExt as _;
-use tedi_core::IssueLink;
+use tedi_core::{IssueLink, board::Query};
 use tilers::dioxus::{PanelId, model::serial};
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
 use super::{Ctx, floating_issues, toast::Tone};
-use crate::api::Item;
+use crate::api::{self, Item};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Address {
@@ -19,6 +20,8 @@ pub(super) struct Address {
 	issues: Vec<IssueLink>,
 	/// By id.
 	workspace: Option<String>,
+	/// None: as the workspace keeps it.
+	search: Option<Query>,
 }
 impl Address {
 	pub(super) fn href(&self) -> String {
@@ -114,6 +117,7 @@ impl Ctx {
 			main: None,
 			issues: Vec::new(),
 			workspace: Some(self.id_of(&Item::Workspace(name.to_string())).expect("every workspace offered has an id")),
+			search: None,
 		}
 	}
 
@@ -167,6 +171,7 @@ impl Ctx {
 			main: main.and_then(|m| self.main_of(&m)),
 			issues,
 			workspace: Some(workspace),
+			search: self.lens.read().as_ref().map(|l| l.search.clone()),
 		})
 	}
 
@@ -193,6 +198,9 @@ impl Ctx {
 					},
 				false => self.lost("workspace", id),
 			}
+		}
+		if let Some(search) = to.search.filter(|s| self.lens_now().is_some_and(|l| l.search != *s)) {
+			self.edit_lens(api::WorkspacePart::Search(search));
 		}
 		match &to.main {
 			Some(Main::View(id)) => match self.named(id) {
@@ -236,6 +244,12 @@ pub(super) fn history(step: Step, to: &Address) {
 	.expect("a same-origin path replaces the address");
 }
 
+/// Focus is in the search: what it changes, it changes a key at a time.
+fn typing() -> bool {
+	let focused = web_sys::window().expect("a browser window").document().expect("a window has a document").active_element();
+	focused.is_some_and(|e| e.get_attribute("aria-label").as_deref() == Some("Search"))
+}
+
 /// The address the page was loaded at; a share link's is the banner's to open.
 pub(super) fn landed() -> Result<Address, String> {
 	let bar = bar();
@@ -247,17 +261,24 @@ pub(super) fn landed() -> Result<Address, String> {
 
 /// The bar kept to the screen, and the screen moved by Back and Forward.
 pub(super) fn use_address(ctx: Ctx) {
+	let typed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
 	use_effect(move || {
 		let Some(now) = ctx.here() else { return };
 		if *ctx.moving.read() > 0 {
 			return;
 		}
 		let (mut at, mut settling) = (ctx.at, ctx.settling);
-		let step = if *settling.read() { Step::Replace } else { Step::Push };
-		if *settling.peek() {
+		let settled = *settling.read();
+		if settled {
 			settling.set(false);
 		}
 		if *at.peek() != now {
+			let typing = Address {
+				search: now.search.clone(),
+				..at.peek().clone()
+			} == now && typing();
+			let step = if settled || (typing && typed.get()) { Step::Replace } else { Step::Push }; // a search typed is one step, however many keys it took
+			typed.set(typing);
 			history(step, &now);
 			at.set(now);
 		}
@@ -272,7 +293,12 @@ pub(super) fn use_address(ctx: Ctx) {
 			.expect("a window takes listeners");
 		listener.forget(); // the shell never unmounts
 		while told.next().await.is_some() {
-			match landed() {
+			match landed().map(|mut to| {
+				if to.workspace.is_some() && to.search.is_none() {
+					to.search = Some(Query::default()); // a step this screen wrote leaves an empty search out
+				}
+				to
+			}) {
 				Ok(to) if ctx.library.peek().is_some() && ctx.api.peek().is_some() => {
 					let mut at = ctx.at;
 					at.set(to.clone());
@@ -335,6 +361,7 @@ impl fmt::Display for Address {
 			})
 			.collect();
 		query.extend(self.workspace.iter().map(|id| format!("ws={id}")));
+		query.extend(self.search.iter().map(ToString::to_string).filter(|s| !s.is_empty()).map(|s| format!("q={}", enc(&s))));
 		match query.is_empty() {
 			true => Ok(()),
 			false => write!(f, "?{}", query.join("&")),
@@ -369,6 +396,7 @@ impl FromStr for Address {
 					to.issues.push(link.ok_or_else(bad)?);
 				}
 				("ws", id) => to.workspace = Some(id.to_string()),
+				("q", q) => to.search = Some(dec(q)?.parse().map_err(|e| format!("{s}: {e}"))?),
 				_ => return Err(bad()),
 			}
 		}

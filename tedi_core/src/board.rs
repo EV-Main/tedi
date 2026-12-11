@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
 	Events, IssueLink, LinkedPr, MilestoneLink, NodeLink, PrState, RepoInfo, Review, Sprint, Status, blockers,
 	chain::{BadName, GITHUB, Org, Orgs, Point},
-	conflict::{Field, FieldEdit, FieldError, unlist},
+	conflict::{Field, FieldEdit, FieldError, links, unlist},
 	labels::{Scheme, Type},
 	rank::Rank,
 	workflow::{State, Trees, WorkflowError},
@@ -43,6 +43,8 @@ pub struct Card {
 	pub kind: Option<Type>,
 	pub prs: Vec<LinkedPr>,
 	pub blocked_by: Vec<IssueLink>,
+	/// GitHub's "relates to" links, sorted.
+	pub related: Vec<IssueLink>,
 	pub parent: Option<IssueLink>,
 	/// As GitHub holds it: `# Blockers` included.
 	pub body: String,
@@ -95,6 +97,8 @@ impl Card {
 				let (body, blockers) = blockers::split_blockers(value);
 				self.body = blockers::with_blockers(&Events::parse(&body), &blockers).to_string();
 			}
+			Field::Related => self.related = links(value)?,
+			Field::Parent => self.parent = links(value)?.pop(),
 			Field::Comments | Field::SubIssues => return Err(FieldError::NotWritable(field)),
 		}
 		Ok(())
@@ -1599,6 +1603,7 @@ mod tests {
 			labels,
 			prs: Vec::new(),
 			blocked_by: blocked_by.iter().map(|&b| link(b)).collect(),
+			related: Vec::new(),
 			parent: None,
 			body: String::new(),
 			conflicted: false,

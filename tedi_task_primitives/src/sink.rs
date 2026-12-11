@@ -213,6 +213,7 @@ mod tests {
 					body: Events::parse("body"),
 				}]),
 				blockers: Blockers::default(),
+				related: vec![],
 			},
 			children: HashMap::default(),
 		}
