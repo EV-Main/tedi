@@ -30,7 +30,7 @@ pub(super) fn AccountChip() -> Element {
 						for s in scopes.iter() {
 							div { key: "{s.scope}", class: "flex h-7 items-center gap-2",
 								span { class: "text-mono text-ink", "{s.scope}" }
-								span { class: "text-caption text-ink-soft", if s.repos == 1 { "1 repo" } else { "{s.repos} repos" } }
+								span { class: "text-caption text-ink-soft", if s.repos.len() == 1 { "1 repo" } else { "{s.repos.len()} repos" } }
 								div { class: "flex-1" }
 								Ended { outcome: s.outcome.clone() }
 							}

@@ -36,13 +36,16 @@ pub struct Home {
 	http: reqwest::Client,
 	/// Where `tedi login` keeps the session.
 	session: PathBuf,
+	/// `github:<login>`: whom every call acts as there, sent as `Tedi-Profile`; none: the one signed in.
+	profile: Option<String>,
 }
 impl Home {
-	pub fn new(url: &str, session: PathBuf) -> Self {
+	pub fn new(url: &str, session: PathBuf, profile: Option<String>) -> Self {
 		Self {
 			url: url.trim_end_matches('/').to_string(),
 			http: crate::client_builder().redirect(reqwest::redirect::Policy::none()).build().expect("default client config"),
 			session,
+			profile,
 		}
 	}
 
@@ -89,14 +92,58 @@ impl Home {
 		std::fs::rename(&fresh, &self.session)
 	}
 
-	async fn ask<T: DeserializeOwned>(&self, what: &str, body: &serde_json::Value) -> Result<T, HomeError> {
+	/// The server fn at `/api/{what}`, its args `body`.
+	pub async fn ask<T: DeserializeOwned>(&self, what: &str, body: &serde_json::Value) -> Result<T, HomeError> {
+		self.answer(what, self.http.post(format!("{}/api/{what}", self.url)).json(body)).await
+	}
+
+	/// The server fn at `/api/{what}` that takes no args.
+	pub async fn get<T: DeserializeOwned>(&self, what: &str) -> Result<T, HomeError> {
+		self.answer(what, self.http.get(format!("{}/api/{what}", self.url))).await
+	}
+
+	/// Each tick `/api/changes` sends, to `tick`, until the home ends the stream.
+	pub async fn follow<T: DeserializeOwned>(&self, mut tick: impl AsyncFnMut(T)) -> Result<(), HomeError> {
 		let away = |e| HomeError::Unreachable(self.url.clone(), e);
-		let session = match self.session()? {
-			Some(session) => session,
-			None => "-".to_string(), // a gate lets a request naming no session in signed out; one naming a dead one it sends to sign in
+		let mut res = self.authorized(self.http.get(format!("{}/api/changes", self.url)))?.send().await.map_err(away)?;
+		if res.status() == reqwest::StatusCode::UNAUTHORIZED || res.status().is_redirection() {
+			return Err(HomeError::SignedOut(self.url.clone()));
+		}
+		let status = res.status();
+		if !status.is_success() {
+			return Err(HomeError::Refused(format!("{}/api/changes ({status}): {}", self.url, res.text().await.map_err(away)?)));
+		}
+		let mut held = String::new();
+		while let Some(chunk) = res.chunk().await.map_err(away)? {
+			held.push_str(&String::from_utf8_lossy(&chunk));
+			while let Some(end) = held.find("\n\n") {
+				let event: String = held.drain(..end + 2).collect();
+				for data in event.lines().filter_map(|l| l.strip_prefix("data:")) {
+					let told = serde_json::from_str(data.trim()).map_err(|e| HomeError::Refused(format!("{}/api/changes told what this tedi can't read ({e}): {data}", self.url)))?;
+					tick(told).await;
+				}
+			}
+		}
+		Ok(())
+	}
+
+	/// `request` as the session kept, acting as the profile.
+	fn authorized(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, HomeError> {
+		let session = match (self.session()?, &self.profile) {
+			(Some(session), _) => session,
+			(None, Some(_)) => return Err(HomeError::SignedOut(self.url.clone())), // nobody acts as another signed out
+			(None, None) => "-".to_string(),                                       // a gate lets a request naming no session in signed out; one naming a dead one it sends to sign in
 		};
-		let request = self.http.post(format!("{}/api/{what}", self.url)).json(body).bearer_auth(session);
-		let res = request.send().await.map_err(away)?;
+		let request = request.bearer_auth(session);
+		Ok(match &self.profile {
+			Some(profile) => request.header("tedi-profile", profile),
+			None => request,
+		})
+	}
+
+	async fn answer<T: DeserializeOwned>(&self, what: &str, request: reqwest::RequestBuilder) -> Result<T, HomeError> {
+		let away = |e| HomeError::Unreachable(self.url.clone(), e);
+		let res = self.authorized(request)?.send().await.map_err(away)?;
 		let status = res.status();
 		if status == reqwest::StatusCode::UNAUTHORIZED || status.is_redirection() {
 			return Err(HomeError::SignedOut(self.url.clone())); // a gate sends a browser off to sign in

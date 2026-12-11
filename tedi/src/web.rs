@@ -3,6 +3,7 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use color_eyre::eyre::{Result, bail};
+use tedi_adapters::home::{Home, HomeError};
 use tedi_task_operations::open_interactions::SyncMode;
 
 use crate::config::{LiveSettings, States};
@@ -27,6 +28,13 @@ pub struct WebArgs {
 	/// Lost or changed, everyone signs in anew.
 	#[arg(long, requires = "origin")]
 	seal_key: Option<PathBuf>,
+	/// A board people sign in to (an `--origin`), signed in to as `tedi login` is: this one shows `--profile`'s board there.
+	#[arg(long, requires = "profile", conflicts_with = "origin")]
+	home: Option<String>,
+	/// `github:<login>`: whose board at `--home` this one is. Its states, library and reach are the home's, its cards pulled
+	/// here with the instance's own GitHub, which every edit is made as.
+	#[arg(long, requires = "home")]
+	profile: Option<String>,
 }
 
 pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode, mock: bool) -> Result<()> {
@@ -38,9 +46,12 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 		Some(every) => Some(every.to_duration(jiff::SpanRelativeTo::days_are_24_hours())?.unsigned_abs()),
 		None => None,
 	};
-	let viewer = match (args.origin, args.seal_key) {
-		(Some(_), _) if config.watch.is_some() => bail!("a board people sign in to shows each what their own GitHub reaches: it pulls no `watch`"),
-		(Some(origin), Some(seal)) => tedi_web::Viewer::GitHub {
+	if !config.act_as.is_empty() && args.origin.is_none() {
+		bail!("`act_as` names who may act as another of those signing in, and nobody signs in to this board");
+	}
+	let viewer = match (args.origin, args.seal_key, args.home.zip(args.profile)) {
+		(Some(_), ..) if config.watch.is_some() => bail!("a board people sign in to shows each what their own GitHub reaches: it pulls no `watch`"),
+		(Some(origin), Some(seal), _) => tedi_web::Viewer::GitHub {
 			origin,
 			seal,
 			app: match (mock, config.github_app_client) {
@@ -48,8 +59,19 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 				(false, Some(crate::config::AppClient { id, secret })) => tedi_web::SignIn::App(ev_lib::accounts_server::Client { id, secret }),
 				(false, None) => bail!("people sign in to this board through its GitHub App's OAuth client, and no `github_app_client` names it"),
 			},
+			act_as: config.act_as,
 		},
-		(None, _) => tedi_web::Viewer::Operator {
+		(Some(_), None, _) => unreachable!("clap requires the seal key with an origin"),
+		(None, _, Some(_)) if config.watch.is_some() => bail!("a profile's board pulls what the profile reaches: it pulls no `watch`"),
+		(None, _, Some((home, profile))) => {
+			let home = Home::new(&home, crate::config::session_file(), Some(profile));
+			match home.get::<tedi_web::api::Account>("account").await {
+				Err(HomeError::SignedOut(_)) => home.login(crate::browse).await?,
+				answer => _ = answer?,
+			}
+			tedi_web::Viewer::Profile(home)
+		}
+		(None, _, None) => tedi_web::Viewer::Operator {
 			watch: match (config.watch, pull_every, &config.github_webhook_secret) {
 				(Some(watch), ..) => watch,
 				(None, Some(_), _) => bail!("--pull-every pulls the config's `watch`, and there is none"),
@@ -57,7 +79,6 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 				(None, None, None) => Vec::new(),
 			},
 		},
-		(Some(_), None) => unreachable!("clap requires the seal key with an origin"),
 	};
 	tedi_web::serve(tedi_web::Settings {
 		addr: args.addr,

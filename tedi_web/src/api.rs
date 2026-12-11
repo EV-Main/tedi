@@ -815,8 +815,8 @@ pub struct Account {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Stored {
 	pub scope: String,
-	/// As of its last pull.
-	pub repos: usize,
+	/// As of its last pull, `owner/repo`.
+	pub repos: BTreeSet<String>,
 	pub outcome: Option<Outcome>,
 }
 
@@ -902,6 +902,12 @@ pub async fn reset(link: IssueLink, close: Option<String>) -> Result<Edited, Ser
 #[post("/api/move", headers: HeaderMap)]
 pub async fn move_card(link: IssueLink, workflow: String, to: State, seen: Option<State>) -> Result<Edited, ServerFnError> {
 	crate::server::move_card(&headers, link, workflow, to, seen).await.map_err(failed)
+}
+
+/// Where each issue of `repos` sits in each workflow, by repo (`owner/repo`): how a board opened as the viewer's profile reads them.
+#[post("/api/states", headers: HeaderMap)]
+pub async fn states(repos: Vec<RepoInfo>) -> Result<BTreeMap<String, BTreeMap<String, BTreeMap<u64, State>>>, ServerFnError> {
+	crate::server::states(&headers, repos).await.map_err(failed)
 }
 
 /// Which milestone of `repo` (`owner/repo`) hosts `link`, from `seen` to `new`.

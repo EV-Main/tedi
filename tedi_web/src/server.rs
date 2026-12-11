@@ -4,6 +4,7 @@
 
 mod accounts;
 mod migrate;
+mod profile;
 
 use std::{
 	collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -26,6 +27,7 @@ use dioxus::server::{
 use dioxus_fullstack::ServerEvents;
 use ev_lib::accounts_server as acc;
 use futures::{Stream, StreamExt as _};
+use tedi_adapters::home::Home;
 use tedi_core::{
 	Blockers, Comment, CommentIdentity, Events, IssueContents, IssueLink, MilestoneLink, RepoInfo, Status,
 	board::{Answer, Board, Card, GroupBy, Hit, Holds, Line, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
@@ -89,10 +91,14 @@ pub enum Viewer {
 	/// Each signs in with GitHub at `origin` (where the board is served, with the path it is under), keyed by their GitHub id;
 	/// a request signed out is anonymous. Each sees what the grant they gave the App reaches, and acts on GitHub through it,
 	/// sealed at rest under `seal` (32 random bytes, base64).
-	GitHub { origin: String, app: SignIn, seal: PathBuf },
+	/// `act_as`: the GitHub ids that may act as another of them.
+	GitHub { origin: String, app: SignIn, seal: PathBuf, act_as: Vec<u64> },
 	/// Ungated: whoever runs this instance, as its GitHub user, over what `watch` names: owners and `owner/repo`s, what
 	/// the periodic pull pulls and the only repos a webhook delivery is pulled for.
 	Operator { watch: Vec<String> },
+	/// The home's profile its `Home` acts as: what the home keeps of them is the home's, the instance's GitHub user pulls and
+	/// edits what they reach.
+	Profile(Home),
 }
 
 /// Whom people sign in with.
@@ -118,7 +124,10 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	ANNOUNCE.set(announce).map_err(|_| eyre!("one server per process"))?;
 
 	let mut router = Router::new().register_server_functions().with_state(FullstackState::headless());
-	if let Viewer::GitHub { origin, app, seal } = &settings().viewer {
+	if let Viewer::Profile(home) = &settings().viewer {
+		profile::hear(home).await?;
+	}
+	if let Viewer::GitHub { origin, app, seal, .. } = &settings().viewer {
 		let (signing, stand_in) = signing(origin, app, seal, addr).await?;
 		router = router
 			.merge(signing.router())
@@ -170,7 +179,13 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	let mut serving = tokio::task::JoinSet::new(); // a pull's git processes hold up whatever shares its task
 	serving.spawn(axum::serve(listener, router).into_future());
 	let served = async { Ok(serving.join_next().await.expect("spawned above")??) };
-	tokio::try_join!(served, puller(announced), Box::pin(reader()))?; // main polls this whole future off its stack
+	let home = async {
+		match &settings().viewer {
+			Viewer::Profile(home) => profile::follow(home).await,
+			Viewer::GitHub { .. } | Viewer::Operator { .. } => std::future::pending().await,
+		}
+	};
+	tokio::try_join!(served, puller(announced), Box::pin(reader()), home)?; // main polls this whole future off its stack
 	Ok(())
 }
 
@@ -180,6 +195,7 @@ pub async fn refresh(headers: &HeaderMap) -> Result<()> {
 		(Viewer::Operator { watch }, _) => watch.iter().for_each(|w| announce(Pull::Watched(w.clone()))),
 		(Viewer::GitHub { .. }, Some(key)) => announce(Pull::Account(key)),
 		(Viewer::GitHub { .. }, None) => {} // anonymous: reaches nothing
+		(Viewer::Profile(_), _) => announce(Pull::Profile),
 	}
 	Ok(())
 }
@@ -202,14 +218,15 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 	let s = settings();
 	let viewer = signed(headers).await?;
 	Ok(Setup {
-		me: Caller::of(headers).await?.act(async { client::login() }).await,
+		me: Caller::of(headers).await?.me,
 		people: match (&settings().viewer, &viewer) {
 			(Viewer::GitHub { .. }, Some(_)) => accounts::people()?,
 			(Viewer::GitHub { .. }, None) => BTreeMap::new(), // anonymous: who has an account here is not theirs to learn
 			(Viewer::Operator { .. }, _) => BTreeMap::new(),  // the operator alone, whose login is `me`
+			(Viewer::Profile(home), _) => home.get::<Setup>("setup").await?.people,
 		},
 		viewer,
-		accounts: matches!(s.viewer, Viewer::GitHub { .. }),
+		accounts: !matches!(s.viewer, Viewer::Operator { .. }),
 		workflows: s.workflows.trees.clone(),
 		views: s.views.clone(),
 		orgs: s.orgs.clone(),
@@ -245,9 +262,8 @@ pub fn off(what: &str, percent: u64, late: u64) {
 }
 
 pub async fn query(headers: &HeaderMap, asked: String) -> Result<Answer> {
-	let caller = Caller::of(headers).await?;
-	let login = caller.act(async { client::login() }).await;
-	let board = whole(caller.reach).await?;
+	let Caller { reach, me: login, .. } = Caller::of(headers).await?;
+	let board = whole(reach).await?;
 	let hits = asked.parse::<Query>()?.run(&Within::default(), &board.cards, login.as_deref())?;
 	Ok(Answer {
 		trees: settings().workflows.trees.clone(),
@@ -263,9 +279,8 @@ pub async fn query(headers: &HeaderMap, asked: String) -> Result<Answer> {
 }
 
 pub async fn view(headers: &HeaderMap, query: String, group: GroupBy) -> Result<Listing> {
-	let caller = Caller::of(headers).await?;
-	let login = caller.act(async { client::login() }).await;
-	tedi_task_operations::board::listing(&whole(caller.reach).await?, query, &group, &settings().workflows.trees, login.as_deref())
+	let Caller { reach, me, .. } = Caller::of(headers).await?;
+	tedi_task_operations::board::listing(&whole(reach).await?, query, &group, &settings().workflows.trees, me.as_deref())
 }
 
 pub async fn edit(headers: &HeaderMap, link: IssueLink, edits: Vec<FieldEdit>) -> Result<Edited> {
@@ -277,6 +292,11 @@ pub async fn edit(headers: &HeaderMap, link: IssueLink, edits: Vec<FieldEdit>) -
 }
 
 pub async fn move_card(headers: &HeaderMap, link: IssueLink, workflow: String, to: State, seen: Option<State>) -> Result<Edited> {
+	if let Some(home) = home() {
+		let moved = home.move_card(&link, &workflow, &to, seen.as_ref()).await;
+		changed().await; // its states are read anew
+		return Ok(moved?);
+	}
 	let caller = Caller::of(headers).await?;
 	let link = caller.reach.issue(link)?;
 	let Some(me) = caller.act(async { client::login() }).await else {
@@ -346,7 +366,11 @@ pub async fn create_issue(headers: &HeaderMap, issue: NewIssue) -> Result<IssueL
 	if !caller.reach.covers(repo)
 		&& let Some(key) = signed(headers).await?
 	{
-		announce(Pull::Account(key)); // what their grant lists is read anew, this repo among it
+		// what their grant lists is read anew, this repo among it
+		announce(match &settings().viewer {
+			Viewer::Profile(_) => Pull::Profile,
+			Viewer::GitHub { .. } | Viewer::Operator { .. } => Pull::Account(key),
+		});
 	}
 	Ok(link)
 }
@@ -359,6 +383,19 @@ pub async fn repo_facts(headers: &HeaderMap, repo: RepoInfo) -> Result<RepoFacts
 		colors: head.labels,
 		assignable: head.assignable,
 	})
+}
+
+pub async fn states(headers: &HeaderMap, repos: Vec<RepoInfo>) -> Result<BTreeMap<String, BTreeMap<String, BTreeMap<u64, State>>>> {
+	if let Some(home) = home() {
+		return Ok(home.ask("states", &serde_json::json!({ "repos": repos })).await?);
+	}
+	let reach = Caller::of(headers).await?.reach;
+	let mut out = BTreeMap::new();
+	for repo in repos {
+		let repo = *reach.repo(repo)?;
+		out.insert(repo.to_string(), tedi_task_operations::local::Local::load_states(repo)?.held);
+	}
+	Ok(out)
 }
 
 pub async fn thread(headers: &HeaderMap, link: IssueLink) -> Result<Thread> {
@@ -423,6 +460,9 @@ pub async fn resolve(headers: &HeaderMap, link: IssueLink, resolution: String) -
 }
 
 pub async fn library(headers: &HeaderMap) -> Result<Library> {
+	if let Some(home) = home() {
+		return Ok(home.get("library").await?);
+	}
 	let Some(key) = signed(headers).await? else { return Ok(ided("", Library::default())) }; // anonymous: keeps nothing, and no viewer is keyed ""
 	let _held = LIBRARIES.lock().await;
 	let library = read_library(&key)?;
@@ -433,6 +473,9 @@ pub async fn library(headers: &HeaderMap) -> Result<Library> {
 }
 
 pub async fn edit_library(headers: &HeaderMap, edit: LibraryEdit) -> Result<Library> {
+	if let Some(home) = home() {
+		return Ok(home.ask("library/edit", &serde_json::json!({ "edit": edit })).await?);
+	}
 	let key = viewer(headers).await?;
 	let _held = LIBRARIES.lock().await;
 	land(&key, edit).await?;
@@ -440,6 +483,9 @@ pub async fn edit_library(headers: &HeaderMap, edit: LibraryEdit) -> Result<Libr
 }
 
 pub async fn leave_library(headers: &HeaderMap, edits: Vec<LibraryEdit>) -> Result<()> {
+	if let Some(home) = home() {
+		return Ok(home.ask("library/left", &serde_json::json!({ "edits": edits })).await?);
+	}
 	let key = viewer(headers).await?;
 	let _held = LIBRARIES.lock().await;
 	for edit in edits {
@@ -451,6 +497,9 @@ pub async fn leave_library(headers: &HeaderMap, edits: Vec<LibraryEdit>) -> Resu
 }
 
 pub async fn joined(headers: &HeaderMap) -> Result<BTreeMap<String, Joined>> {
+	if let Some(home) = home() {
+		return Ok(home.get("joined").await?);
+	}
 	let Some(me) = signed(headers).await? else { return Ok(BTreeMap::new()) }; // anonymous: a member of nothing
 	let libraries = {
 		let _held = LIBRARIES.lock().await;
@@ -484,6 +533,9 @@ pub async fn joined(headers: &HeaderMap) -> Result<BTreeMap<String, Joined>> {
 }
 
 pub async fn catalog(headers: &HeaderMap) -> Result<Catalog> {
+	if let Some(home) = home() {
+		return Ok(home.get("catalog").await?);
+	}
 	let me = signed(headers).await?;
 	let versions = versions().await?;
 	let libraries = {
@@ -589,6 +641,9 @@ pub async fn catalog(headers: &HeaderMap) -> Result<Catalog> {
 }
 
 pub async fn share(headers: &HeaderMap, item: Item, bands: Vec<tilers::core::Band>) -> Result<ShareLink> {
+	if let Some(home) = home() {
+		return Ok(home.ask("share", &serde_json::json!({ "item": item, "bands": bands })).await?);
+	}
 	let me = viewer(headers).await?;
 	let workspace = matches!(item, Item::Workspace(_));
 	if workspace == bands.is_empty() {
@@ -644,6 +699,9 @@ pub async fn share(headers: &HeaderMap, item: Item, bands: Vec<tilers::core::Ban
 }
 
 pub async fn shared(headers: &HeaderMap, link: ShareLink) -> Result<Shared> {
+	if let Some(home) = home() {
+		return Ok(home.ask("shared", &serde_json::json!({ "link": link })).await?);
+	}
 	let shared = pinned(&link).await?;
 	let Some(me) = signed(headers).await? else { return Ok(shared) }; // anonymous: no library to remember it in
 	let _held = LIBRARIES.lock().await;
@@ -655,6 +713,9 @@ pub async fn shared(headers: &HeaderMap, link: ShareLink) -> Result<Shared> {
 }
 
 pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: String) -> Result<String> {
+	if let Some(home) = home() {
+		return Ok(home.ask("propose", &serde_json::json!({ "item": item, "onto": onto, "message": message })).await?);
+	}
 	let me = viewer(headers).await?;
 	let construction = {
 		let _held = LIBRARIES.lock().await;
@@ -696,6 +757,11 @@ pub async fn propose(headers: &HeaderMap, item: Item, onto: Onto, message: Strin
 /// The team's workflow `name` replaced by `workflow`, written out in the team's config, as a pull request on it; its url.
 pub async fn propose_workflow(headers: &HeaderMap, name: String, workflow: Workflow, message: String) -> Result<String> {
 	use toml_edit::{DocumentMut, Item as Toml};
+	if let Some(home) = home() {
+		return Ok(home
+			.ask("propose/workflow", &serde_json::json!({ "name": name, "workflow": workflow, "message": message }))
+			.await?);
+	}
 	let me = viewer(headers).await?;
 	if !settings().workflows.trees.contains_key(&name) {
 		bail!("the team has no workflow {name}");
@@ -853,7 +919,7 @@ fn tell(editor: &str, owner: &str, before: &Library, after: &Library) {
 	let mut whom: BTreeSet<String> = members(before).into_iter().chain(members(after)).chain([owner.to_string()]).collect();
 	whom.remove(editor);
 	if !whom.is_empty() {
-		let _ = CHANGES.send(Told::Library(whom)); // errs only while no board is open: nobody to tell
+		told(Told::Library(whom));
 	}
 }
 
@@ -1019,7 +1085,16 @@ async fn current() -> Result<Arc<Store>> {
 	if let Some(store) = &*held {
 		return Ok(store.clone());
 	}
-	let reading = Reading::begin(&settings().workflows.trees)?;
+	let trees = &settings().workflows.trees;
+	let reading = match &settings().viewer {
+		Viewer::Profile(home) => {
+			let mut theirs = profile::states(home).await?;
+			Reading::begin(trees, |repo| {
+				Ok(theirs.remove(&repo).unwrap_or_else(|| tedi_task_operations::local::States { repo, held: BTreeMap::new() }))
+			})? // out of the profile's reach: never served
+		}
+		Viewer::GitHub { .. } | Viewer::Operator { .. } => Reading::begin(trees, |repo| Ok(tedi_task_operations::local::Local::load_states(repo)?))?,
+	};
 	let units = reading.units(&Reach::All).map(|(i, _)| (i, OnceCell::new())).collect();
 	let store = Arc::new(Store { reading, units });
 	*held = Some(store.clone());
@@ -1072,6 +1147,8 @@ enum Pull {
 	Repo(String),
 	/// All of an account's scopes.
 	Account(String),
+	/// All the home's profile reaches.
+	Profile,
 }
 
 /// Runs every pull, one at a time: what a webhook announced, and the operator's whole `watch` or every account's scopes
@@ -1092,6 +1169,7 @@ async fn puller(mut announced: mpsc::UnboundedReceiver<Pull>) -> Result<()> {
 				match &settings().viewer {
 					Viewer::Operator { watch } => watch.iter().cloned().map(Pull::Watched).collect(),
 					Viewer::GitHub { .. } => accounts::keys()?.into_iter().map(Pull::Account).collect(),
+					Viewer::Profile(_) => BTreeSet::from([Pull::Profile]),
 				}
 			}
 		};
@@ -1102,6 +1180,7 @@ async fn puller(mut announced: mpsc::UnboundedReceiver<Pull>) -> Result<()> {
 		for pull in pulls {
 			let pulled = match &pull {
 				Pull::Watched(_) => continue,
+				Pull::Profile => profile::pull(home().expect("announced for a profile alone")).await,
 				Pull::Account(key) => accounts::pull(key, None).await,
 				Pull::Repo(repo) => match accounts::naming(repo)?.first() {
 					Some(key) => accounts::pull(key, Some(repo)).await, // the store is one: whoever of them sees it
@@ -1155,7 +1234,7 @@ async fn webhook(headers: HeaderMap, body: Bytes) -> StatusCode {
 			let owner = repo.full_name.split_once('/').map_or(repo.full_name.as_str(), |(owner, _)| owner);
 			let watch: &[String] = match &settings().viewer {
 				Viewer::Operator { watch } => watch,
-				Viewer::GitHub { .. } => &[],
+				Viewer::GitHub { .. } | Viewer::Profile(_) => &[],
 			};
 			if watch.iter().any(|w| w.eq_ignore_ascii_case(owner) || w.eq_ignore_ascii_case(&repo.full_name)) {
 				announce(Pull::Watched(repo.full_name));
@@ -1181,7 +1260,19 @@ async fn webhook(headers: HeaderMap, body: Bytes) -> StatusCode {
 async fn changed() {
 	*STORE.lock().await = None;
 	STALE.notify_one();
-	let _ = CHANGES.send(Told::Board); // errs only while no board is open: nobody to tell
+	told(Told::Board);
+}
+
+fn told(told: Told) {
+	let _ = CHANGES.send(told); // errs only while no board is open: nobody to tell
+}
+
+/// The home this instance shows a profile of.
+fn home() -> Option<&'static Home> {
+	match &settings().viewer {
+		Viewer::Profile(home) => Some(home),
+		Viewer::GitHub { .. } | Viewer::Operator { .. } => None,
+	}
 }
 
 /// How an edit ended, when nothing broke.
@@ -1204,10 +1295,12 @@ async fn viewer(headers: &HeaderMap) -> Result<String> {
 /// [`viewer`]; none: anonymous, signed out.
 async fn signed(headers: &HeaderMap) -> Result<Option<String>> {
 	let key = match &settings().viewer {
-		Viewer::GitHub { .. } => match accounts::signing()?.signed(headers).await? {
-			Some(key) => key,
+		Viewer::GitHub { .. } => match accounts::signed(headers).await? {
+			Some(signed) => signed.subject,
 			None => return Ok(None),
 		},
+		_ if headers.contains_key("tedi-profile") => bail!("nobody signs in to this board, so nobody acts as another here"),
+		Viewer::Profile(_) => profile::held().viewer.clone(),
 		Viewer::Operator { .. } => tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
 	};
 	plain(&key)?;

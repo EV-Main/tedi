@@ -1097,7 +1097,7 @@ fn a_proposal_is_a_pull_request_replacing_only_that_object() {
 	let me = Some("alice");
 	assert_eq!(call(port, "POST", "/api/refresh", me, Some(serde_json::json!({}))).0, 200);
 	let since = Instant::now();
-	while !call(port, "GET", "/api/account", me, None).1.contains("\"repos\":1") {
+	while !call(port, "GET", "/api/account", me, None).1.contains("\"repos\":[\"o/config\"]") {
 		assert!(
 			since.elapsed() < Duration::from_secs(30),
 			"alice's connection is never pulled: {}",

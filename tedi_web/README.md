@@ -16,6 +16,8 @@ tedi web --addr 127.0.0.1:7341                                      # add --mock
 (cd tedi_web && dx serve --platform web --port "$PORT" --open false)
 ```
 
+`nix run .#dev` runs both over your store. With `-- --profile github:<login>` it shows that account's board on the team instance, over a store of its own: the instance holds the states and library, and edits land there. Anyone may open their own board; only those listed in the instance's `act_as` may open another's.
+
 Production: `dx bundle --web --release -p tedi_web` writes the bundle; `tedi web --addr … --public <bundle>/public
 --pull-every 10m` serves it. The team instance is `nix build .#tedi-web-container` (its contract in `flake.nix`), released on every tag and deployed by EV-invest/devops.
 
