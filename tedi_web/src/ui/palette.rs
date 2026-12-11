@@ -3,7 +3,10 @@
 //! its library page, ⌥⏎ scopes to it.
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::use_command_palette_shortcut;
+use ev_lib::{
+	keymap::{Binding, Chord, Node, Trigger},
+	uikit_dioxus::{Leaf, Where, use_binding},
+};
 use tedi_core::chain::Point;
 use tilers::dioxus::PanelId;
 
@@ -43,8 +46,33 @@ struct Hit {
 #[component]
 pub(super) fn Palette() -> Element {
 	let ctx = use_context::<Ctx>();
-	let mut open = ctx.palette;
-	use_command_palette_shortcut(move || open.toggle(), true);
+	let open = ctx.palette;
+	use_binding(
+		move || Binding {
+			on: Trigger {
+				other: Chord {
+					key: "k",
+					ctrl: true,
+					alt: false,
+					meta: false,
+				},
+				mac: Chord {
+					key: "k",
+					ctrl: false,
+					alt: false,
+					meta: true,
+				},
+			},
+			node: Node::Run {
+				id: "palette".into(),
+				command: Leaf::new("Command palette", move || {
+					let mut open = open;
+					open.toggle();
+				}),
+			},
+		},
+		Some(Where::Root),
+	);
 	if !open() {
 		return rsx! {};
 	}
