@@ -65,6 +65,7 @@ test("b b marks it blocked by an issue picked, and the other end shows it blocki
   const search = page.getByPlaceholder("Mark as blocked by…");
   await expect(search).toBeFocused();
   await search.fill("rebrand to explicit");
+  await expect(page.getByRole("button", { name: "rebrand to explicit conductor role #23" })).toBeVisible(); // Enter picks what the list holds by then
   await search.press("Enter");
   await page.keyboard.press("Escape");
   await expect(panel.getByRole("link", { name: /#23 rebrand to explicit conductor role/ })).toBeVisible();

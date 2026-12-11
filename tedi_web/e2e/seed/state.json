@@ -415,6 +415,1993 @@
    "state_timestamp": "2026-11-20T10:00:00Z",
    "assignees_timestamp": "2026-11-20T10:00:00Z",
    "created_at": "2026-10-10T14:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 1,
+   "title": "scrape reviews for new listings",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:question",
+    "i:8",
+    "release"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-10-07T00:00:00Z",
+   "description_timestamp": "2026-10-07T00:00:00Z",
+   "labels_timestamp": "2026-10-07T00:00:00Z",
+   "state_timestamp": "2026-10-07T00:00:00Z",
+   "assignees_timestamp": "2026-10-07T00:00:00Z",
+   "created_at": "2026-09-26T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 2,
+   "title": "dedupe reviews across sources",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:question",
+    "i:4"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-08-05T00:00:00Z",
+   "description_timestamp": "2026-08-05T00:00:00Z",
+   "labels_timestamp": "2026-08-05T00:00:00Z",
+   "state_timestamp": "2026-08-05T00:00:00Z",
+   "assignees_timestamp": "2026-08-05T00:00:00Z",
+   "created_at": "2026-08-03T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 3,
+   "title": "sentiment score per review",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:7",
+    "release"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-08-15T00:00:00Z",
+   "description_timestamp": "2026-08-15T00:00:00Z",
+   "labels_timestamp": "2026-08-15T00:00:00Z",
+   "state_timestamp": "2026-08-15T00:00:00Z",
+   "assignees_timestamp": "2026-08-15T00:00:00Z",
+   "created_at": "2026-08-14T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 4,
+   "title": "export reviews as csv",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:feature",
+    "i:5",
+    "h:8"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-03T00:00:00Z",
+   "description_timestamp": "2026-10-03T00:00:00Z",
+   "labels_timestamp": "2026-10-03T00:00:00Z",
+   "state_timestamp": "2026-10-03T00:00:00Z",
+   "assignees_timestamp": "2026-10-03T00:00:00Z",
+   "created_at": "2026-08-30T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 5,
+   "title": "archive page is slow past 10k rows",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:bug",
+    "area:ui",
+    "i:7",
+    "h:1"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-01T00:00:00Z",
+   "description_timestamp": "2026-09-01T00:00:00Z",
+   "labels_timestamp": "2026-09-01T00:00:00Z",
+   "state_timestamp": "2026-09-01T00:00:00Z",
+   "assignees_timestamp": "2026-09-01T00:00:00Z",
+   "created_at": "2026-08-09T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 6,
+   "title": "rating histogram per location",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:5"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-27T00:00:00Z",
+   "description_timestamp": "2026-10-27T00:00:00Z",
+   "labels_timestamp": "2026-10-27T00:00:00Z",
+   "state_timestamp": "2026-10-27T00:00:00Z",
+   "assignees_timestamp": "2026-10-27T00:00:00Z",
+   "created_at": "2026-09-30T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 7,
+   "title": "flag reviews edited after posting",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "closed",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question",
+    "i:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-19T00:00:00Z",
+   "description_timestamp": "2026-09-19T00:00:00Z",
+   "labels_timestamp": "2026-09-19T00:00:00Z",
+   "state_timestamp": "2026-09-19T00:00:00Z",
+   "assignees_timestamp": "2026-09-19T00:00:00Z",
+   "created_at": "2026-08-27T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 8,
+   "title": "backfill reviews before 2024",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "closed",
+   "owner_login": "f33na",
+   "labels": [
+    "t:question",
+    "area:ui",
+    "i:8"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-08-17T00:00:00Z",
+   "description_timestamp": "2026-08-17T00:00:00Z",
+   "labels_timestamp": "2026-08-17T00:00:00Z",
+   "state_timestamp": "2026-08-17T00:00:00Z",
+   "assignees_timestamp": "2026-08-17T00:00:00Z",
+   "created_at": "2026-08-01T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 9,
+   "title": "rate limit when crawling",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:chore",
+    "h:3"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-11-03T00:00:00Z",
+   "description_timestamp": "2026-11-03T00:00:00Z",
+   "labels_timestamp": "2026-11-03T00:00:00Z",
+   "state_timestamp": "2026-11-03T00:00:00Z",
+   "assignees_timestamp": "2026-11-03T00:00:00Z",
+   "created_at": "2026-10-14T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 10,
+   "title": "keyword alerts for new negative reviews",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:5",
+    "h:2"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-06T00:00:00Z",
+   "description_timestamp": "2026-09-06T00:00:00Z",
+   "labels_timestamp": "2026-09-06T00:00:00Z",
+   "state_timestamp": "2026-09-06T00:00:00Z",
+   "assignees_timestamp": "2026-09-06T00:00:00Z",
+   "created_at": "2026-08-24T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 11,
+   "title": "timezone off in review dates",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:feature",
+    "i:7",
+    "h:2"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-13T00:00:00Z",
+   "description_timestamp": "2026-09-13T00:00:00Z",
+   "labels_timestamp": "2026-09-13T00:00:00Z",
+   "state_timestamp": "2026-09-13T00:00:00Z",
+   "assignees_timestamp": "2026-09-13T00:00:00Z",
+   "created_at": "2026-08-12T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 12,
+   "title": "store raw html next to parsed text",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "closed",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "i:4"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-10-21T00:00:00Z",
+   "description_timestamp": "2026-10-21T00:00:00Z",
+   "labels_timestamp": "2026-10-21T00:00:00Z",
+   "state_timestamp": "2026-10-21T00:00:00Z",
+   "assignees_timestamp": "2026-10-21T00:00:00Z",
+   "created_at": "2026-09-25T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 13,
+   "title": "reviewer profile links",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:4",
+    "h:8"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-08-18T00:00:00Z",
+   "description_timestamp": "2026-08-18T00:00:00Z",
+   "labels_timestamp": "2026-08-18T00:00:00Z",
+   "state_timestamp": "2026-08-18T00:00:00Z",
+   "assignees_timestamp": "2026-08-18T00:00:00Z",
+   "created_at": "2026-08-10T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 14,
+   "title": "merge duplicate locations",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:8",
+    "h:2",
+    "release"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-07T00:00:00Z",
+   "description_timestamp": "2026-10-07T00:00:00Z",
+   "labels_timestamp": "2026-10-07T00:00:00Z",
+   "state_timestamp": "2026-10-07T00:00:00Z",
+   "assignees_timestamp": "2026-10-07T00:00:00Z",
+   "created_at": "2026-09-25T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 1,
+   "title": "playbook step templates",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "closed",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question",
+    "area:metrics",
+    "i:5",
+    "h:3"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-08-31T00:00:00Z",
+   "description_timestamp": "2026-08-31T00:00:00Z",
+   "labels_timestamp": "2026-08-31T00:00:00Z",
+   "state_timestamp": "2026-08-31T00:00:00Z",
+   "assignees_timestamp": "2026-08-31T00:00:00Z",
+   "created_at": "2026-08-12T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 2,
+   "title": "run a playbook from the cli",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "area:metrics",
+    "i:5",
+    "h:5"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-20T00:00:00Z",
+   "description_timestamp": "2026-09-20T00:00:00Z",
+   "labels_timestamp": "2026-09-20T00:00:00Z",
+   "state_timestamp": "2026-09-20T00:00:00Z",
+   "assignees_timestamp": "2026-09-20T00:00:00Z",
+   "created_at": "2026-09-17T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 3,
+   "title": "playbook dry-run mode",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:question",
+    "i:8",
+    "h:8"
+   ],
+   "assignees": [
+    "valeratrades",
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-10-09T00:00:00Z",
+   "description_timestamp": "2026-10-09T00:00:00Z",
+   "labels_timestamp": "2026-10-09T00:00:00Z",
+   "state_timestamp": "2026-10-09T00:00:00Z",
+   "assignees_timestamp": "2026-10-09T00:00:00Z",
+   "created_at": "2026-09-18T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 4,
+   "title": "retry a failed step",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:feature",
+    "i:7",
+    "release"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-09T00:00:00Z",
+   "description_timestamp": "2026-10-09T00:00:00Z",
+   "labels_timestamp": "2026-10-09T00:00:00Z",
+   "state_timestamp": "2026-10-09T00:00:00Z",
+   "assignees_timestamp": "2026-10-09T00:00:00Z",
+   "created_at": "2026-10-06T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 5,
+   "title": "steps need timeouts",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:question",
+    "i:6",
+    "h:1"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-10-11T00:00:00Z",
+   "description_timestamp": "2026-10-11T00:00:00Z",
+   "labels_timestamp": "2026-10-11T00:00:00Z",
+   "state_timestamp": "2026-10-11T00:00:00Z",
+   "assignees_timestamp": "2026-10-11T00:00:00Z",
+   "created_at": "2026-09-10T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 6,
+   "title": "share playbooks between teams",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:bug"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-09-19T00:00:00Z",
+   "description_timestamp": "2026-09-19T00:00:00Z",
+   "labels_timestamp": "2026-09-19T00:00:00Z",
+   "state_timestamp": "2026-09-19T00:00:00Z",
+   "assignees_timestamp": "2026-09-19T00:00:00Z",
+   "created_at": "2026-08-29T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 7,
+   "title": "variables in step commands",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:7",
+    "h:1"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-10-01T00:00:00Z",
+   "description_timestamp": "2026-10-01T00:00:00Z",
+   "labels_timestamp": "2026-10-01T00:00:00Z",
+   "state_timestamp": "2026-10-01T00:00:00Z",
+   "assignees_timestamp": "2026-10-01T00:00:00Z",
+   "created_at": "2026-10-01T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 8,
+   "title": "audit log of runs",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:feature",
+    "i:7"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-06T00:00:00Z",
+   "description_timestamp": "2026-09-06T00:00:00Z",
+   "labels_timestamp": "2026-09-06T00:00:00Z",
+   "state_timestamp": "2026-09-06T00:00:00Z",
+   "assignees_timestamp": "2026-09-06T00:00:00Z",
+   "created_at": "2026-08-02T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 9,
+   "title": "markdown rendering of step notes",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:chore"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-27T00:00:00Z",
+   "description_timestamp": "2026-10-27T00:00:00Z",
+   "labels_timestamp": "2026-10-27T00:00:00Z",
+   "state_timestamp": "2026-10-27T00:00:00Z",
+   "assignees_timestamp": "2026-10-27T00:00:00Z",
+   "created_at": "2026-09-18T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 10,
+   "title": "import runbooks from notion",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:question",
+    "i:5"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-08-22T00:00:00Z",
+   "description_timestamp": "2026-08-22T00:00:00Z",
+   "labels_timestamp": "2026-08-22T00:00:00Z",
+   "state_timestamp": "2026-08-22T00:00:00Z",
+   "assignees_timestamp": "2026-08-22T00:00:00Z",
+   "created_at": "2026-08-11T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 11,
+   "title": "step output is truncated",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "closed",
+   "owner_login": "f33na",
+   "labels": [
+    "t:bug",
+    "i:4",
+    "h:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-12T00:00:00Z",
+   "description_timestamp": "2026-10-12T00:00:00Z",
+   "labels_timestamp": "2026-10-12T00:00:00Z",
+   "state_timestamp": "2026-10-12T00:00:00Z",
+   "assignees_timestamp": "2026-10-12T00:00:00Z",
+   "created_at": "2026-10-11T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 12,
+   "title": "conditional steps",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:7"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-14T00:00:00Z",
+   "description_timestamp": "2026-10-14T00:00:00Z",
+   "labels_timestamp": "2026-10-14T00:00:00Z",
+   "state_timestamp": "2026-10-14T00:00:00Z",
+   "assignees_timestamp": "2026-10-14T00:00:00Z",
+   "created_at": "2026-10-03T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 1,
+   "title": "conductor dashboard loads slowly",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "closed",
+   "owner_login": "f33na",
+   "labels": [
+    "t:feature",
+    "i:8"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-21T00:00:00Z",
+   "description_timestamp": "2026-09-21T00:00:00Z",
+   "labels_timestamp": "2026-09-21T00:00:00Z",
+   "state_timestamp": "2026-09-21T00:00:00Z",
+   "assignees_timestamp": "2026-09-21T00:00:00Z",
+   "created_at": "2026-08-29T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 2,
+   "title": "map pins overlap at low zoom",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:6",
+    "h:2"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-07T00:00:00Z",
+   "description_timestamp": "2026-09-07T00:00:00Z",
+   "labels_timestamp": "2026-09-07T00:00:00Z",
+   "state_timestamp": "2026-09-07T00:00:00Z",
+   "assignees_timestamp": "2026-09-07T00:00:00Z",
+   "created_at": "2026-08-13T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 3,
+   "title": "alert on a site going offline",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "closed",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:question",
+    "area:ui",
+    "i:8",
+    "release"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-08-29T00:00:00Z",
+   "description_timestamp": "2026-08-29T00:00:00Z",
+   "labels_timestamp": "2026-08-29T00:00:00Z",
+   "state_timestamp": "2026-08-29T00:00:00Z",
+   "assignees_timestamp": "2026-08-29T00:00:00Z",
+   "created_at": "2026-08-11T00:00:00Z",
+   "state_reason": "not_planned"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 4,
+   "title": "conductor role permissions",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:5"
+   ],
+   "assignees": [
+    "valeratrades",
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-10-15T00:00:00Z",
+   "description_timestamp": "2026-10-15T00:00:00Z",
+   "labels_timestamp": "2026-10-15T00:00:00Z",
+   "state_timestamp": "2026-10-15T00:00:00Z",
+   "assignees_timestamp": "2026-10-15T00:00:00Z",
+   "created_at": "2026-09-15T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 5,
+   "title": "mobile layout of the site list",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:chore",
+    "i:8"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-20T00:00:00Z",
+   "description_timestamp": "2026-10-20T00:00:00Z",
+   "labels_timestamp": "2026-10-20T00:00:00Z",
+   "state_timestamp": "2026-10-20T00:00:00Z",
+   "assignees_timestamp": "2026-10-20T00:00:00Z",
+   "created_at": "2026-09-23T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 6,
+   "title": "bulk edit site tags",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:question",
+    "i:7",
+    "h:8"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-08-24T00:00:00Z",
+   "description_timestamp": "2026-08-24T00:00:00Z",
+   "labels_timestamp": "2026-08-24T00:00:00Z",
+   "state_timestamp": "2026-08-24T00:00:00Z",
+   "assignees_timestamp": "2026-08-24T00:00:00Z",
+   "created_at": "2026-08-13T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 7,
+   "title": "session expires without warning",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "area:metrics",
+    "i:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-11-10T00:00:00Z",
+   "description_timestamp": "2026-11-10T00:00:00Z",
+   "labels_timestamp": "2026-11-10T00:00:00Z",
+   "state_timestamp": "2026-11-10T00:00:00Z",
+   "assignees_timestamp": "2026-11-10T00:00:00Z",
+   "created_at": "2026-10-29T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 8,
+   "title": "wallet panel shows stale balance",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:6"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-11-22T00:00:00Z",
+   "description_timestamp": "2026-11-22T00:00:00Z",
+   "labels_timestamp": "2026-11-22T00:00:00Z",
+   "state_timestamp": "2026-11-22T00:00:00Z",
+   "assignees_timestamp": "2026-11-22T00:00:00Z",
+   "created_at": "2026-11-02T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 9,
+   "title": "audit trail for site changes",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:question",
+    "i:6",
+    "h:2"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-01T00:00:00Z",
+   "description_timestamp": "2026-10-01T00:00:00Z",
+   "labels_timestamp": "2026-10-01T00:00:00Z",
+   "state_timestamp": "2026-10-01T00:00:00Z",
+   "assignees_timestamp": "2026-10-01T00:00:00Z",
+   "created_at": "2026-08-25T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 10,
+   "title": "dark theme contrast in the panel",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:8"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-12T00:00:00Z",
+   "description_timestamp": "2026-10-12T00:00:00Z",
+   "labels_timestamp": "2026-10-12T00:00:00Z",
+   "state_timestamp": "2026-10-12T00:00:00Z",
+   "assignees_timestamp": "2026-10-12T00:00:00Z",
+   "created_at": "2026-09-03T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 11,
+   "title": "keyboard navigation on the map",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:question",
+    "area:metrics",
+    "i:4"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-08-25T00:00:00Z",
+   "description_timestamp": "2026-08-25T00:00:00Z",
+   "labels_timestamp": "2026-08-25T00:00:00Z",
+   "state_timestamp": "2026-08-25T00:00:00Z",
+   "assignees_timestamp": "2026-08-25T00:00:00Z",
+   "created_at": "2026-08-15T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 12,
+   "title": "export sites to geojson",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "area:ui",
+    "i:5",
+    "h:2"
+   ],
+   "assignees": [
+    "valeratrades",
+    "mira-k"
+   ],
+   "title_timestamp": "2026-09-03T00:00:00Z",
+   "description_timestamp": "2026-09-03T00:00:00Z",
+   "labels_timestamp": "2026-09-03T00:00:00Z",
+   "state_timestamp": "2026-09-03T00:00:00Z",
+   "assignees_timestamp": "2026-09-03T00:00:00Z",
+   "created_at": "2026-09-03T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 13,
+   "title": "webhook for status changes",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "i:5"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-08-17T00:00:00Z",
+   "description_timestamp": "2026-08-17T00:00:00Z",
+   "labels_timestamp": "2026-08-17T00:00:00Z",
+   "state_timestamp": "2026-08-17T00:00:00Z",
+   "assignees_timestamp": "2026-08-17T00:00:00Z",
+   "created_at": "2026-08-11T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 14,
+   "title": "search sites by owner",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:question",
+    "i:6",
+    "h:1",
+    "release"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-11-22T00:00:00Z",
+   "description_timestamp": "2026-11-22T00:00:00Z",
+   "labels_timestamp": "2026-11-22T00:00:00Z",
+   "state_timestamp": "2026-11-22T00:00:00Z",
+   "assignees_timestamp": "2026-11-22T00:00:00Z",
+   "created_at": "2026-10-27T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 1,
+   "title": "virtual camera device on linux",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:7",
+    "h:2"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-26T00:00:00Z",
+   "description_timestamp": "2026-10-26T00:00:00Z",
+   "labels_timestamp": "2026-10-26T00:00:00Z",
+   "state_timestamp": "2026-10-26T00:00:00Z",
+   "assignees_timestamp": "2026-10-26T00:00:00Z",
+   "created_at": "2026-10-16T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 2,
+   "title": "frame pacing drifts after a minute",
+   "body": "",
+   "state": "closed",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:feature",
+    "i:5",
+    "h:2"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-09-25T00:00:00Z",
+   "description_timestamp": "2026-09-25T00:00:00Z",
+   "labels_timestamp": "2026-09-25T00:00:00Z",
+   "state_timestamp": "2026-09-25T00:00:00Z",
+   "assignees_timestamp": "2026-09-25T00:00:00Z",
+   "created_at": "2026-09-10T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 3,
+   "title": "exif data for injected frames",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:question",
+    "i:4",
+    "h:1"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-10T00:00:00Z",
+   "description_timestamp": "2026-09-10T00:00:00Z",
+   "labels_timestamp": "2026-09-10T00:00:00Z",
+   "state_timestamp": "2026-09-10T00:00:00Z",
+   "assignees_timestamp": "2026-09-10T00:00:00Z",
+   "created_at": "2026-08-20T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 4,
+   "title": "match sensor noise profile",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "area:metrics",
+    "i:6"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-10-10T00:00:00Z",
+   "description_timestamp": "2026-10-10T00:00:00Z",
+   "labels_timestamp": "2026-10-10T00:00:00Z",
+   "state_timestamp": "2026-10-10T00:00:00Z",
+   "assignees_timestamp": "2026-10-10T00:00:00Z",
+   "created_at": "2026-09-16T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 5,
+   "title": "gyroscope stream to go with the video",
+   "body": "",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "i:4",
+    "h:3"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-09-08T00:00:00Z",
+   "description_timestamp": "2026-09-08T00:00:00Z",
+   "labels_timestamp": "2026-09-08T00:00:00Z",
+   "state_timestamp": "2026-09-08T00:00:00Z",
+   "assignees_timestamp": "2026-09-08T00:00:00Z",
+   "created_at": "2026-08-20T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 6,
+   "title": "autofocus hunting simulation",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "area:ui",
+    "h:2"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-11-06T00:00:00Z",
+   "description_timestamp": "2026-11-06T00:00:00Z",
+   "labels_timestamp": "2026-11-06T00:00:00Z",
+   "state_timestamp": "2026-11-06T00:00:00Z",
+   "assignees_timestamp": "2026-11-06T00:00:00Z",
+   "created_at": "2026-10-17T00:00:00Z",
+   "state_reason": "not_planned"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 7,
+   "title": "record a session for replay",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "h:2",
+    "release"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-07T00:00:00Z",
+   "description_timestamp": "2026-09-07T00:00:00Z",
+   "labels_timestamp": "2026-09-07T00:00:00Z",
+   "state_timestamp": "2026-09-07T00:00:00Z",
+   "assignees_timestamp": "2026-09-07T00:00:00Z",
+   "created_at": "2026-08-04T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "number": 8,
+   "title": "h264 profile compatibility",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:bug",
+    "i:8",
+    "h:8"
+   ],
+   "assignees": [
+    "valeratrades",
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-11-22T00:00:00Z",
+   "description_timestamp": "2026-11-22T00:00:00Z",
+   "labels_timestamp": "2026-11-22T00:00:00Z",
+   "state_timestamp": "2026-11-22T00:00:00Z",
+   "assignees_timestamp": "2026-11-22T00:00:00Z",
+   "created_at": "2026-10-25T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 1,
+   "title": "schedule review requests",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:bug",
+    "area:metrics",
+    "i:6",
+    "h:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-17T00:00:00Z",
+   "description_timestamp": "2026-10-17T00:00:00Z",
+   "labels_timestamp": "2026-10-17T00:00:00Z",
+   "state_timestamp": "2026-10-17T00:00:00Z",
+   "assignees_timestamp": "2026-10-17T00:00:00Z",
+   "created_at": "2026-10-02T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 2,
+   "title": "template for the follow-up message",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:feature",
+    "area:metrics",
+    "i:5"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-09-13T00:00:00Z",
+   "description_timestamp": "2026-09-13T00:00:00Z",
+   "labels_timestamp": "2026-09-13T00:00:00Z",
+   "state_timestamp": "2026-09-13T00:00:00Z",
+   "assignees_timestamp": "2026-09-13T00:00:00Z",
+   "created_at": "2026-09-01T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 3,
+   "title": "track which customers were asked",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:feature",
+    "h:2"
+   ],
+   "assignees": [
+    "valeratrades",
+    "mira-k"
+   ],
+   "title_timestamp": "2026-08-08T00:00:00Z",
+   "description_timestamp": "2026-08-08T00:00:00Z",
+   "labels_timestamp": "2026-08-08T00:00:00Z",
+   "state_timestamp": "2026-08-08T00:00:00Z",
+   "assignees_timestamp": "2026-08-08T00:00:00Z",
+   "created_at": "2026-08-06T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 4,
+   "title": "unsubscribe handling",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-28T00:00:00Z",
+   "description_timestamp": "2026-09-28T00:00:00Z",
+   "labels_timestamp": "2026-09-28T00:00:00Z",
+   "state_timestamp": "2026-09-28T00:00:00Z",
+   "assignees_timestamp": "2026-09-28T00:00:00Z",
+   "created_at": "2026-09-20T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 5,
+   "title": "ranking graph snapshot job",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:6"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-05T00:00:00Z",
+   "description_timestamp": "2026-09-05T00:00:00Z",
+   "labels_timestamp": "2026-09-05T00:00:00Z",
+   "state_timestamp": "2026-09-05T00:00:00Z",
+   "assignees_timestamp": "2026-09-05T00:00:00Z",
+   "created_at": "2026-08-03T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 6,
+   "title": "retry failed sends",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "closed",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question",
+    "i:6",
+    "h:5"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-11-11T00:00:00Z",
+   "description_timestamp": "2026-11-11T00:00:00Z",
+   "labels_timestamp": "2026-11-11T00:00:00Z",
+   "state_timestamp": "2026-11-11T00:00:00Z",
+   "assignees_timestamp": "2026-11-11T00:00:00Z",
+   "created_at": "2026-10-27T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 7,
+   "title": "dry-run for campaigns",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "closed",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "area:metrics",
+    "i:5"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-08-20T00:00:00Z",
+   "description_timestamp": "2026-08-20T00:00:00Z",
+   "labels_timestamp": "2026-08-20T00:00:00Z",
+   "state_timestamp": "2026-08-20T00:00:00Z",
+   "assignees_timestamp": "2026-08-20T00:00:00Z",
+   "created_at": "2026-08-08T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 8,
+   "title": "deliverability report",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:feature",
+    "i:8",
+    "h:5"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-10-05T00:00:00Z",
+   "description_timestamp": "2026-10-05T00:00:00Z",
+   "labels_timestamp": "2026-10-05T00:00:00Z",
+   "state_timestamp": "2026-10-05T00:00:00Z",
+   "assignees_timestamp": "2026-10-05T00:00:00Z",
+   "created_at": "2026-09-04T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 10,
+   "title": "a/b test the ask wording",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:bug",
+    "area:metrics",
+    "i:6",
+    "h:1"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-10-31T00:00:00Z",
+   "description_timestamp": "2026-10-31T00:00:00Z",
+   "labels_timestamp": "2026-10-31T00:00:00Z",
+   "state_timestamp": "2026-10-31T00:00:00Z",
+   "assignees_timestamp": "2026-10-31T00:00:00Z",
+   "created_at": "2026-10-08T00:00:00Z"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "number": 12,
+   "title": "cooldown between asks",
+   "body": "",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "i:5"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-09-21T00:00:00Z",
+   "description_timestamp": "2026-09-21T00:00:00Z",
+   "labels_timestamp": "2026-09-21T00:00:00Z",
+   "state_timestamp": "2026-09-21T00:00:00Z",
+   "assignees_timestamp": "2026-09-21T00:00:00Z",
+   "created_at": "2026-09-13T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 1,
+   "title": "pin nix flake inputs",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:chore",
+    "i:5",
+    "h:3"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-23T00:00:00Z",
+   "description_timestamp": "2026-10-23T00:00:00Z",
+   "labels_timestamp": "2026-10-23T00:00:00Z",
+   "state_timestamp": "2026-10-23T00:00:00Z",
+   "assignees_timestamp": "2026-10-23T00:00:00Z",
+   "created_at": "2026-10-14T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 2,
+   "title": "ci cache hit rate is low",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "i:8",
+    "h:2"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-08-28T00:00:00Z",
+   "description_timestamp": "2026-08-28T00:00:00Z",
+   "labels_timestamp": "2026-08-28T00:00:00Z",
+   "state_timestamp": "2026-08-28T00:00:00Z",
+   "assignees_timestamp": "2026-08-28T00:00:00Z",
+   "created_at": "2026-08-17T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 3,
+   "title": "backup the staging database nightly",
+   "body": "",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:6"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-17T00:00:00Z",
+   "description_timestamp": "2026-10-17T00:00:00Z",
+   "labels_timestamp": "2026-10-17T00:00:00Z",
+   "state_timestamp": "2026-10-17T00:00:00Z",
+   "assignees_timestamp": "2026-10-17T00:00:00Z",
+   "created_at": "2026-09-16T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 4,
+   "title": "alert when disk passes 80%",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:bug",
+    "i:4",
+    "h:8"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-06T00:00:00Z",
+   "description_timestamp": "2026-10-06T00:00:00Z",
+   "labels_timestamp": "2026-10-06T00:00:00Z",
+   "state_timestamp": "2026-10-06T00:00:00Z",
+   "assignees_timestamp": "2026-10-06T00:00:00Z",
+   "created_at": "2026-09-01T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 5,
+   "title": "rotate deploy keys",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "area:metrics",
+    "i:6",
+    "h:1",
+    "release"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-22T00:00:00Z",
+   "description_timestamp": "2026-10-22T00:00:00Z",
+   "labels_timestamp": "2026-10-22T00:00:00Z",
+   "state_timestamp": "2026-10-22T00:00:00Z",
+   "assignees_timestamp": "2026-10-22T00:00:00Z",
+   "created_at": "2026-10-05T00:00:00Z",
+   "state_reason": "not_planned"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 6,
+   "title": "runner images are stale",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "closed",
+   "owner_login": "f33na",
+   "labels": [
+    "t:feature",
+    "area:infra",
+    "h:1"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-08-16T00:00:00Z",
+   "description_timestamp": "2026-08-16T00:00:00Z",
+   "labels_timestamp": "2026-08-16T00:00:00Z",
+   "state_timestamp": "2026-08-16T00:00:00Z",
+   "assignees_timestamp": "2026-08-16T00:00:00Z",
+   "created_at": "2026-08-02T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 7,
+   "title": "cut ci time of the e2e job",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "closed",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "i:7"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-11-21T00:00:00Z",
+   "description_timestamp": "2026-11-21T00:00:00Z",
+   "labels_timestamp": "2026-11-21T00:00:00Z",
+   "state_timestamp": "2026-11-21T00:00:00Z",
+   "assignees_timestamp": "2026-11-21T00:00:00Z",
+   "created_at": "2026-10-20T00:00:00Z",
+   "state_reason": "not_planned"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 8,
+   "title": "tf state locking",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "closed",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:bug",
+    "i:8"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-08-27T00:00:00Z",
+   "description_timestamp": "2026-08-27T00:00:00Z",
+   "labels_timestamp": "2026-08-27T00:00:00Z",
+   "state_timestamp": "2026-08-27T00:00:00Z",
+   "assignees_timestamp": "2026-08-27T00:00:00Z",
+   "created_at": "2026-08-10T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 9,
+   "title": "log retention policy",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "i:6",
+    "h:8"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-09-26T00:00:00Z",
+   "description_timestamp": "2026-09-26T00:00:00Z",
+   "labels_timestamp": "2026-09-26T00:00:00Z",
+   "state_timestamp": "2026-09-26T00:00:00Z",
+   "assignees_timestamp": "2026-09-26T00:00:00Z",
+   "created_at": "2026-08-25T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 10,
+   "title": "document the release checklist",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:chore",
+    "i:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-18T00:00:00Z",
+   "description_timestamp": "2026-10-18T00:00:00Z",
+   "labels_timestamp": "2026-10-18T00:00:00Z",
+   "state_timestamp": "2026-10-18T00:00:00Z",
+   "assignees_timestamp": "2026-10-18T00:00:00Z",
+   "created_at": "2026-09-09T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 11,
+   "title": "sandbox for contractors",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "f33na",
+   "labels": [
+    "t:bug",
+    "area:ui",
+    "i:4",
+    "h:5"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-09-20T00:00:00Z",
+   "description_timestamp": "2026-09-20T00:00:00Z",
+   "labels_timestamp": "2026-09-20T00:00:00Z",
+   "state_timestamp": "2026-09-20T00:00:00Z",
+   "assignees_timestamp": "2026-09-20T00:00:00Z",
+   "created_at": "2026-09-18T00:00:00Z"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 12,
+   "title": "grafana dashboards as code",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "release"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-10-04T00:00:00Z",
+   "description_timestamp": "2026-10-04T00:00:00Z",
+   "labels_timestamp": "2026-10-04T00:00:00Z",
+   "state_timestamp": "2026-10-04T00:00:00Z",
+   "assignees_timestamp": "2026-10-04T00:00:00Z",
+   "created_at": "2026-09-21T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 1,
+   "title": "search filters remember choices",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "i:5"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-08-25T00:00:00Z",
+   "description_timestamp": "2026-08-25T00:00:00Z",
+   "labels_timestamp": "2026-08-25T00:00:00Z",
+   "state_timestamp": "2026-08-25T00:00:00Z",
+   "assignees_timestamp": "2026-08-25T00:00:00Z",
+   "created_at": "2026-08-04T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 2,
+   "title": "map view of listings",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "area:ui",
+    "i:5",
+    "h:2"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-10-28T00:00:00Z",
+   "description_timestamp": "2026-10-28T00:00:00Z",
+   "labels_timestamp": "2026-10-28T00:00:00Z",
+   "state_timestamp": "2026-10-28T00:00:00Z",
+   "assignees_timestamp": "2026-10-28T00:00:00Z",
+   "created_at": "2026-10-24T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 9,
+   "title": "price history sparkline",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:7"
+   ],
+   "assignees": [
+    "tomasz-w"
+   ],
+   "title_timestamp": "2026-08-20T00:00:00Z",
+   "description_timestamp": "2026-08-20T00:00:00Z",
+   "labels_timestamp": "2026-08-20T00:00:00Z",
+   "state_timestamp": "2026-08-20T00:00:00Z",
+   "assignees_timestamp": "2026-08-20T00:00:00Z",
+   "created_at": "2026-08-20T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 10,
+   "title": "compare two listings",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "i:4"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-10-13T00:00:00Z",
+   "description_timestamp": "2026-10-13T00:00:00Z",
+   "labels_timestamp": "2026-10-13T00:00:00Z",
+   "state_timestamp": "2026-10-13T00:00:00Z",
+   "assignees_timestamp": "2026-10-13T00:00:00Z",
+   "created_at": "2026-09-19T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 11,
+   "title": "share a listing by link",
+   "body": "Came up during the last review of the board; worth doing before the next release.\n\nNo design yet, a rough sketch of the approach would do.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:6"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-14T00:00:00Z",
+   "description_timestamp": "2026-09-14T00:00:00Z",
+   "labels_timestamp": "2026-09-14T00:00:00Z",
+   "state_timestamp": "2026-09-14T00:00:00Z",
+   "assignees_timestamp": "2026-09-14T00:00:00Z",
+   "created_at": "2026-09-02T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 12,
+   "title": "saved searches by mail",
+   "body": "Context: a customer asked for this twice in the last month.\n\nAcceptance:\n- works from the ui\n- covered by a test",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:feature",
+    "area:metrics",
+    "i:7",
+    "h:2"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-09-30T00:00:00Z",
+   "description_timestamp": "2026-09-30T00:00:00Z",
+   "labels_timestamp": "2026-09-30T00:00:00Z",
+   "state_timestamp": "2026-09-30T00:00:00Z",
+   "assignees_timestamp": "2026-09-30T00:00:00Z",
+   "created_at": "2026-09-19T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 13,
+   "title": "floorplan viewer",
+   "body": "",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:feature",
+    "i:5"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-10-04T00:00:00Z",
+   "description_timestamp": "2026-10-04T00:00:00Z",
+   "labels_timestamp": "2026-10-04T00:00:00Z",
+   "state_timestamp": "2026-10-04T00:00:00Z",
+   "assignees_timestamp": "2026-10-04T00:00:00Z",
+   "created_at": "2026-09-23T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 14,
+   "title": "neighbourhood stats panel",
+   "body": "Related to the work in progress next door; do after that lands.",
+   "state": "closed",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:question",
+    "i:5"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-10-12T00:00:00Z",
+   "description_timestamp": "2026-10-12T00:00:00Z",
+   "labels_timestamp": "2026-10-12T00:00:00Z",
+   "state_timestamp": "2026-10-12T00:00:00Z",
+   "assignees_timestamp": "2026-10-12T00:00:00Z",
+   "created_at": "2026-09-06T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 15,
+   "title": "accessibility pass on the booking form",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:feature",
+    "i:7",
+    "h:3"
+   ],
+   "assignees": [
+    "valeratrades",
+    "f33na"
+   ],
+   "title_timestamp": "2026-10-19T00:00:00Z",
+   "description_timestamp": "2026-10-19T00:00:00Z",
+   "labels_timestamp": "2026-10-19T00:00:00Z",
+   "state_timestamp": "2026-10-19T00:00:00Z",
+   "assignees_timestamp": "2026-10-19T00:00:00Z",
+   "created_at": "2026-10-16T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "site",
+   "number": 16,
+   "title": "og images for listings",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:chore",
+    "i:4",
+    "release"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-09-23T00:00:00Z",
+   "description_timestamp": "2026-09-23T00:00:00Z",
+   "labels_timestamp": "2026-09-23T00:00:00Z",
+   "state_timestamp": "2026-09-23T00:00:00Z",
+   "assignees_timestamp": "2026-09-23T00:00:00Z",
+   "created_at": "2026-08-24T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 2,
+   "title": "ocr quality on old scans",
+   "body": "",
+   "state": "closed",
+   "owner_login": "mira-k",
+   "labels": [
+    "t:feature",
+    "i:6",
+    "h:5"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-11-19T00:00:00Z",
+   "description_timestamp": "2026-11-19T00:00:00Z",
+   "labels_timestamp": "2026-11-19T00:00:00Z",
+   "state_timestamp": "2026-11-19T00:00:00Z",
+   "assignees_timestamp": "2026-11-19T00:00:00Z",
+   "created_at": "2026-10-18T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 3,
+   "title": "link deeds to listings",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:bug",
+    "i:8"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-08-30T00:00:00Z",
+   "description_timestamp": "2026-08-30T00:00:00Z",
+   "labels_timestamp": "2026-08-30T00:00:00Z",
+   "state_timestamp": "2026-08-30T00:00:00Z",
+   "assignees_timestamp": "2026-08-30T00:00:00Z",
+   "created_at": "2026-08-01T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 4,
+   "title": "redact personal data",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:bug",
+    "area:metrics",
+    "i:8",
+    "h:3"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-11-22T00:00:00Z",
+   "description_timestamp": "2026-11-22T00:00:00Z",
+   "labels_timestamp": "2026-11-22T00:00:00Z",
+   "state_timestamp": "2026-11-22T00:00:00Z",
+   "assignees_timestamp": "2026-11-22T00:00:00Z",
+   "created_at": "2026-11-01T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 5,
+   "title": "bulk upload from a zip",
+   "body": "Steps to reproduce:\n\n1. open the page\n2. wait a few seconds\n3. it happens\n\nExpected: nothing to happen.",
+   "state": "open",
+   "owner_login": "valeratrades",
+   "labels": [
+    "t:chore",
+    "area:infra",
+    "i:5",
+    "h:3"
+   ],
+   "assignees": [
+    "f33na"
+   ],
+   "title_timestamp": "2026-09-21T00:00:00Z",
+   "description_timestamp": "2026-09-21T00:00:00Z",
+   "labels_timestamp": "2026-09-21T00:00:00Z",
+   "state_timestamp": "2026-09-21T00:00:00Z",
+   "assignees_timestamp": "2026-09-21T00:00:00Z",
+   "created_at": "2026-09-12T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 6,
+   "title": "version history of a deed",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "closed",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question",
+    "area:infra",
+    "i:6"
+   ],
+   "assignees": [
+    "valeratrades"
+   ],
+   "title_timestamp": "2026-11-05T00:00:00Z",
+   "description_timestamp": "2026-11-05T00:00:00Z",
+   "labels_timestamp": "2026-11-05T00:00:00Z",
+   "state_timestamp": "2026-11-05T00:00:00Z",
+   "assignees_timestamp": "2026-11-05T00:00:00Z",
+   "created_at": "2026-10-14T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 7,
+   "title": "full text search ranking",
+   "body": "We should decide whether this is worth the complexity. Leaning towards yes, as it removes a manual step.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:question",
+    "i:4",
+    "h:1"
+   ],
+   "assignees": [
+    "mira-k"
+   ],
+   "title_timestamp": "2026-09-25T00:00:00Z",
+   "description_timestamp": "2026-09-25T00:00:00Z",
+   "labels_timestamp": "2026-09-25T00:00:00Z",
+   "state_timestamp": "2026-09-25T00:00:00Z",
+   "assignees_timestamp": "2026-09-25T00:00:00Z",
+   "created_at": "2026-09-06T00:00:00Z"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 8,
+   "title": "audit who opened what",
+   "body": "Not urgent, but every time we touch this area it bites us again.",
+   "state": "closed",
+   "owner_login": "mock_user",
+   "labels": [
+    "t:bug",
+    "i:4",
+    "h:3"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-09-23T00:00:00Z",
+   "description_timestamp": "2026-09-23T00:00:00Z",
+   "labels_timestamp": "2026-09-23T00:00:00Z",
+   "state_timestamp": "2026-09-23T00:00:00Z",
+   "assignees_timestamp": "2026-09-23T00:00:00Z",
+   "created_at": "2026-09-03T00:00:00Z",
+   "state_reason": "completed"
+  },
+  {
+   "owner": "ev-estate",
+   "repo": "deeds",
+   "number": 9,
+   "title": "thumbnail generation",
+   "body": "Short version: it is slow. Long version: profile first, then decide.",
+   "state": "open",
+   "owner_login": "tomasz-w",
+   "labels": [
+    "t:bug",
+    "area:infra",
+    "i:7"
+   ],
+   "assignees": [],
+   "title_timestamp": "2026-11-22T00:00:00Z",
+   "description_timestamp": "2026-11-22T00:00:00Z",
+   "labels_timestamp": "2026-11-22T00:00:00Z",
+   "state_timestamp": "2026-11-22T00:00:00Z",
+   "assignees_timestamp": "2026-11-22T00:00:00Z",
+   "created_at": "2026-10-30T00:00:00Z"
   }
  ],
  "pull_requests": [
@@ -517,6 +2504,194 @@
     "updated_at": "2026-11-20T10:00:00Z",
     "closed_at": null
    }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "pr": {
+    "number": 100,
+    "title": "feat: scrape reviews for new listings",
+    "body": "",
+    "state": "draft",
+    "author": "valeratrades",
+    "assignees": [
+     "valeratrades"
+    ],
+    "labels": [
+     "release"
+    ],
+    "closes": [],
+    "updated_at": "2026-11-20T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "pr": {
+    "number": 101,
+    "title": "fix: timezone off in review dates",
+    "body": "Closes #11.",
+    "state": "open",
+    "author": "tomasz-w",
+    "assignees": [
+     "tomasz-w"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-21T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "pr": {
+    "number": 102,
+    "title": "chore: variables in step commands",
+    "body": "",
+    "state": "open",
+    "author": "f33na",
+    "assignees": [
+     "f33na"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-22T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "pr": {
+    "number": 103,
+    "title": "feat: wallet panel shows stale balance",
+    "body": "Closes #8.",
+    "state": "open",
+    "author": "mira-k",
+    "assignees": [
+     "mira-k"
+    ],
+    "labels": [
+     "release"
+    ],
+    "closes": [],
+    "updated_at": "2026-11-20T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "emulate_phone_cam",
+   "pr": {
+    "number": 104,
+    "title": "fix: exif data for injected frames",
+    "body": "",
+    "state": "draft",
+    "author": "tomasz-w",
+    "assignees": [
+     "tomasz-w"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-21T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "remote_reviews_automations",
+   "pr": {
+    "number": 105,
+    "title": "chore: unsubscribe handling",
+    "body": "Closes #4.",
+    "state": "open",
+    "author": "mira-k",
+    "assignees": [
+     "mira-k"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-22T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "pr": {
+    "number": 106,
+    "title": "feat: backup the staging database nightly",
+    "body": "",
+    "state": "open",
+    "author": "tomasz-w",
+    "assignees": [
+     "tomasz-w"
+    ],
+    "labels": [
+     "release"
+    ],
+    "closes": [],
+    "updated_at": "2026-11-20T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "pr": {
+    "number": 109,
+    "title": "feat: export reviews as csv",
+    "body": "Closes #4.",
+    "state": "open",
+    "author": "mira-k",
+    "assignees": [
+     "mira-k"
+    ],
+    "labels": [
+     "release"
+    ],
+    "closes": [],
+    "updated_at": "2026-11-20T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "pr": {
+    "number": 110,
+    "title": "fix: playbook dry-run mode",
+    "body": "",
+    "state": "open",
+    "author": "valeratrades",
+    "assignees": [
+     "valeratrades"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-21T10:00:00Z",
+    "closed_at": null
+   }
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "pr": {
+    "number": 111,
+    "title": "chore: import runbooks from notion",
+    "body": "Closes #10.",
+    "state": "open",
+    "author": "valeratrades",
+    "assignees": [
+     "valeratrades"
+    ],
+    "labels": [],
+    "closes": [],
+    "updated_at": "2026-11-22T10:00:00Z",
+    "closed_at": null
+   }
   }
  ],
  "prs": [
@@ -555,6 +2730,96 @@
    },
    "url": "https://github.com/service-arb/remote_reviews_automations/pull/11",
    "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "review_archive",
+    "number": 1
+   },
+   "url": "https://github.com/service-arb/review_archive/pull/100",
+   "state": "draft"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "review_archive",
+    "number": 11
+   },
+   "url": "https://github.com/service-arb/review_archive/pull/101",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "playbook",
+    "number": 7
+   },
+   "url": "https://github.com/service-arb/playbook/pull/102",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "site_conductor",
+    "number": 8
+   },
+   "url": "https://github.com/service-arb/site_conductor/pull/103",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "emulate_phone_cam",
+    "number": 3
+   },
+   "url": "https://github.com/service-arb/emulate_phone_cam/pull/104",
+   "state": "draft"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "remote_reviews_automations",
+    "number": 4
+   },
+   "url": "https://github.com/service-arb/remote_reviews_automations/pull/105",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "ev-main",
+    "repo": "devops",
+    "number": 3
+   },
+   "url": "https://github.com/ev-main/devops/pull/106",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "review_archive",
+    "number": 4
+   },
+   "url": "https://github.com/service-arb/review_archive/pull/109",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "playbook",
+    "number": 3
+   },
+   "url": "https://github.com/service-arb/playbook/pull/110",
+   "state": "open"
+  },
+  {
+   "issue": {
+    "owner": "service-arb",
+    "repo": "playbook",
+    "number": 10
+   },
+   "url": "https://github.com/service-arb/playbook/pull/111",
+   "state": "open"
   }
  ],
  "dependencies": [
@@ -581,6 +2846,78 @@
     "repo": "devops",
     "number": 38
    }
+  },
+  {
+   "blocked": {
+    "owner": "service-arb",
+    "repo": "review_archive",
+    "number": 4
+   },
+   "blocker": {
+    "owner": "service-arb",
+    "repo": "playbook",
+    "number": 10
+   }
+  },
+  {
+   "blocked": {
+    "owner": "service-arb",
+    "repo": "playbook",
+    "number": 7
+   },
+   "blocker": {
+    "owner": "service-arb",
+    "repo": "site_conductor",
+    "number": 9
+   }
+  },
+  {
+   "blocked": {
+    "owner": "service-arb",
+    "repo": "site_conductor",
+    "number": 13
+   },
+   "blocker": {
+    "owner": "service-arb",
+    "repo": "emulate_phone_cam",
+    "number": 1
+   }
+  },
+  {
+   "blocked": {
+    "owner": "service-arb",
+    "repo": "remote_reviews_automations",
+    "number": 5
+   },
+   "blocker": {
+    "owner": "service-arb",
+    "repo": "remote_reviews_automations",
+    "number": 1
+   }
+  },
+  {
+   "blocked": {
+    "owner": "ev-estate",
+    "repo": "site",
+    "number": 1
+   },
+   "blocker": {
+    "owner": "service-arb",
+    "repo": "remote_reviews_automations",
+    "number": 8
+   }
+  },
+  {
+   "blocked": {
+    "owner": "ev-estate",
+    "repo": "deeds",
+    "number": 7
+   },
+   "blocker": {
+    "owner": "ev-main",
+    "repo": "devops",
+    "number": 3
+   }
   }
  ],
  "labels": [
@@ -606,7 +2943,12 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "h:1"
    ]
   },
   {
@@ -623,7 +2965,14 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1"
    ]
   },
   {
@@ -640,7 +2989,14 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1"
    ]
   },
   {
@@ -657,7 +3013,14 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1"
    ]
   },
   {
@@ -674,7 +3037,14 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1"
    ]
   },
   {
@@ -691,7 +3061,14 @@
     "h:2",
     "h:3",
     "h:5",
-    "h:8"
+    "h:8",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1"
    ]
   },
   {
@@ -701,7 +3078,21 @@
     "t:feature",
     "i:4",
     "i:5",
-    "i:6"
+    "i:6",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1",
+    "t:question",
+    "area:metrics",
+    "release",
+    "h:2",
+    "h:3",
+    "h:5",
+    "h:8"
    ]
   },
   {
@@ -711,7 +3102,21 @@
     "t:feature",
     "i:4",
     "i:5",
-    "i:6"
+    "i:6",
+    "t:bug",
+    "t:chore",
+    "area:ui",
+    "area:infra",
+    "i:7",
+    "i:8",
+    "h:1",
+    "t:question",
+    "area:metrics",
+    "release",
+    "h:2",
+    "h:3",
+    "h:5",
+    "h:8"
    ]
   }
  ],
@@ -765,6 +3170,46 @@
    "due_on": null,
    "updated_at": "2026-11-20T10:00:00Z",
    "description": "- https://github.com/ev-estate/deeds/issues/1\n- https://github.com/ev-estate/site/milestone/1"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "site_conductor",
+   "number": 1,
+   "title": "v0.4 launch",
+   "state": "open",
+   "due_on": "2026-12-08T00:00:00Z",
+   "updated_at": "2026-11-20T10:00:00Z",
+   "description": "- https://github.com/service-arb/site_conductor/issues/4\n- https://github.com/service-arb/site_conductor/issues/5\n- https://github.com/service-arb/site_conductor/issues/6\n- https://github.com/service-arb/site_conductor/issues/8\n- https://github.com/service-arb/site_conductor/issues/9"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "playbook",
+   "number": 1,
+   "title": "Q4 docs",
+   "state": "open",
+   "due_on": "2026-12-20T00:00:00Z",
+   "updated_at": "2026-11-20T10:00:00Z",
+   "description": "- https://github.com/service-arb/playbook/issues/2\n- https://github.com/service-arb/playbook/issues/3\n- https://github.com/service-arb/playbook/issues/4\n- https://github.com/service-arb/playbook/issues/5\n- https://github.com/service-arb/playbook/issues/6"
+  },
+  {
+   "owner": "service-arb",
+   "repo": "review_archive",
+   "number": 1,
+   "title": "metrics",
+   "state": "open",
+   "due_on": "2026-12-01T00:00:00Z",
+   "updated_at": "2026-11-20T10:00:00Z",
+   "description": "- https://github.com/service-arb/review_archive/issues/1\n- https://github.com/service-arb/review_archive/issues/2\n- https://github.com/service-arb/review_archive/issues/3\n- https://github.com/service-arb/review_archive/issues/4\n- https://github.com/service-arb/review_archive/issues/5"
+  },
+  {
+   "owner": "ev-main",
+   "repo": "devops",
+   "number": 4,
+   "title": "hardening",
+   "state": "open",
+   "due_on": "2026-12-18T00:00:00Z",
+   "updated_at": "2026-11-20T10:00:00Z",
+   "description": "- https://github.com/ev-main/devops/issues/1\n- https://github.com/ev-main/devops/issues/2\n- https://github.com/ev-main/devops/issues/3\n- https://github.com/ev-main/devops/issues/4\n- https://github.com/ev-main/devops/issues/9"
   }
  ],
  "tokens": {

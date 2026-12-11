@@ -20,7 +20,7 @@ in_dev() { (cd "$repo" && env -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HO
 tedi_bin=${TEDI_BIN:-$repo/target/debug/tedi}
 if [ ! -x "$tedi_bin" ] || [ -n "${E2E_REBUILD:-}" ]; then in_dev cargo b -p tedi >&2; fi
 if [ ! -d "$here/.bundle/public" ] || [ -n "${E2E_REBUILD:-}" ]; then
-  in_dev dx bundle --web -p tedi_web --out-dir "$here/.bundle" >&2
+  in_dev dx bundle --web -p tedi_web --profile e2e --debug-symbols false --out-dir "$here/.bundle" >&2
 fi
 
 if [ -n "${E2E_RESEED:-}" ] || [ ! -d "$XDG_DATA_HOME/tedi/issues/service-arb" ]; then

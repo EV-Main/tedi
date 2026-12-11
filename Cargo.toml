@@ -148,6 +148,12 @@ unused_features = "allow"
 [workspace.lints.cargo]
 non_kebab_case_bins = "allow"
 
+# the e2e client bundle: every browser context downloads and compiles it
+[profile.e2e]
+inherits = "dev"
+opt-level = "s"
+debug = false
+
 # scripts evaluate two orders of magnitude slower unoptimized, past what a view's tab can wait
 [profile.dev.package.starlark]
 opt-level = 3

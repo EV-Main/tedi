@@ -1,45 +1,149 @@
 {
  "kanban": {
   "service-arb/review_archive": {
+   "1": "selected",
+   "2": "in_review",
+   "3": "in_review",
+   "4": "triage",
+   "5": "selected",
+   "6": "backlog",
+   "7": "done",
+   "8": "done",
+   "9": "triage",
+   "10": "done",
+   "11": "icebox",
+   "12": "done",
+   "13": "done",
+   "14": "icebox",
    "38": "triage",
    "44": "triage",
    "46": "triage"
   },
   "service-arb/playbook": {
+   "1": "done",
+   "2": "in_progress",
+   "3": "icebox",
+   "4": "triage",
+   "5": "triage",
+   "6": "backlog",
+   "7": "triage",
+   "8": "triage",
+   "9": "selected",
+   "10": "triage",
+   "11": "done",
+   "12": "done",
    "52": "triage",
    "57": "selected"
   },
   "service-arb/site_conductor": {
+   "1": "done",
+   "2": "done",
+   "3": "wont_do",
+   "4": "triage",
+   "5": "triage",
+   "6": "in_progress",
+   "7": "done",
+   "8": "selected",
+   "9": "triage",
+   "10": "done",
+   "11": "in_progress",
+   "12": "backlog",
+   "13": "triage",
+   "14": "in_review",
    "19": "triage",
    "23": "selected",
    "28": "in_progress",
    "31": "in_progress"
   },
   "service-arb/emulate_phone_cam": {
+   "1": "triage",
+   "2": "done",
+   "3": "selected",
+   "4": "done",
+   "5": "selected",
+   "6": "wont_do",
+   "7": "in_progress",
+   "8": "backlog",
    "12": "selected"
   },
   "service-arb/remote_reviews_automations": {
-   "9": "in_review"
+   "1": "triage",
+   "2": "triage",
+   "3": "in_review",
+   "4": "triage",
+   "5": "in_progress",
+   "6": "done",
+   "7": "done",
+   "8": "triage",
+   "9": "in_review",
+   "10": "selected",
+   "12": "triage"
   },
   "ev-main/devops": {
+   "1": "in_review",
+   "2": "icebox",
+   "3": "selected",
+   "4": "in_progress",
+   "5": "wont_do",
+   "6": "done",
+   "7": "wont_do",
+   "8": "done",
+   "9": "icebox",
+   "10": "backlog",
+   "11": "backlog",
+   "12": "done",
    "38": "triage"
+  },
+  "ev-estate/site": {
+   "1": "triage",
+   "2": "selected",
+   "9": "triage",
+   "10": "selected",
+   "11": "triage",
+   "12": "done",
+   "13": "triage",
+   "14": "done",
+   "15": "backlog",
+   "16": "backlog"
+  },
+  "ev-estate/deeds": {
+   "2": "done",
+   "3": "triage",
+   "4": "selected",
+   "5": "backlog",
+   "6": "done",
+   "7": "icebox",
+   "8": "done",
+   "9": "in_progress"
   }
  },
  "pull_requests": {
   "service-arb/site_conductor": {
-   "64": "review"
+   "64": "review",
+   "103": "review"
   },
   "service-arb/review_archive": {
+   "100": "draft",
+   "101": "review",
+   "109": "review",
    "212": "review"
   },
   "service-arb/playbook": {
-   "61": "draft"
+   "61": "draft",
+   "102": "review",
+   "110": "review",
+   "111": "review"
   },
   "service-arb/remote_reviews_automations": {
-   "11": "review"
+   "11": "review",
+   "105": "review"
   },
   "ev-main/devops": {
-   "70": "draft"
+   "70": "draft",
+   "106": "review"
+  },
+  "service-arb/emulate_phone_cam": {
+   "104": "draft"
   }
  },
  "label_colors": {
@@ -53,6 +157,13 @@
   "h:2": "accee8",
   "h:3": "94b8e3",
   "h:5": "7b9edf",
-  "h:8": "617fdc"
+  "h:8": "617fdc",
+  "t:bug": "d73a4a",
+  "t:chore": "cfd3d7",
+  "area:ui": "1d76db",
+  "area:infra": "5319e7",
+  "i:7": "e99695",
+  "i:8": "d93f0b",
+  "h:1": "c5def5"
  }
 }
