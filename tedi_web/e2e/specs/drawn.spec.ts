@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 const MANY = 400;
 const COPIES = 10000;
 const cards = (page: Page) => page.locator('a.font-medium[href*="issue="]');
-const search = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search", exact: true });
 /** The numbers of the cards drawn `within`. */
 const numbers = (within: Page | Locator) =>
   within.locator('a.font-medium[href*="issue="]').evaluateAll((all) => all.map((a) => Number(a.getAttribute("href")!.match(/issue=[^&]*\/(\d+)/)![1])));

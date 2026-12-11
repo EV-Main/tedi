@@ -171,7 +171,9 @@ The lens's script ([`tedi_script`](../tedi_script/README.md)) runs in the viewer
 
 A viewer has a workspace ("ws 1") from the first open. Without one open, or with no arrangement of it for a band, nothing is shown where views go.
 
-A state of the web screen worth pointing at is in its address (`tedi_web/src/ui/route.rs`), and a move between such states is a link; picking a scope is an edit of the workspace, so it is none. The workspace's search is in the address beside it: Back undoes a search, a search typed being one step. An id in it names a view or workspace: a viewer's through renames, the team's by its name. A bare `/` is the workspace last selected.
+A state of the web screen worth pointing at is in its address (`tedi_web/src/ui/route.rs`), and a move between such states is a link; picking a scope is an edit of the workspace, so it is none. The workspace's search, as the tiles run it, is in the address beside it: Back undoes a search, a search typed being one step. An id in it names a view or workspace: a viewer's through renames, the team's by its name. A bare `/` is the workspace last selected.
+
+Typing never waits on the board: a key reaches the search box alone, which completes the word at the caret from values read once per board and scope (`tedi_core::board::Offers`). The tiles run what was typed once it holds still, one run every view shares, in slices typing gets between (`Query::running`).
 
 ## Crates
 ```

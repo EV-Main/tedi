@@ -2,16 +2,18 @@
 //! LensScript): the scope's terms, the search, the script and the order, the facets rewriting the search, and the
 //! filters applying all of it at once.
 
-use dioxus::prelude::*;
+use dioxus::{prelude::*, web::WebEventExt as _};
 use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger};
 use tedi_core::{
-	board::{Computed, Order, Person, Query, Scope, Slice, Sort, SortKey, Terms},
+	board::{Completion, Computed, Facet, Offer, Order, Person, Query, Scope, Slice, Sort, SortKey, Terms},
 	chain::Point,
 };
 use tilers::dioxus::{Band, PanelId};
+use web_sys::wasm_bindgen::JsCast as _;
 
 use super::{
 	Ctx, Editing, Modal,
+	card::{Avatar, Chip, Tone},
 	facets::FacetBar,
 	icons::{Glyph, Icon},
 	kit::{IconBtn, Kbd, Menu, MenuItem},
@@ -28,6 +30,9 @@ const FIELDS: [&str; 12] = [
 
 const KEEP: &str = "def keep(c):\n    return \"t:bug\" in c[\"labels\"]\n";
 const KEY: &str = "def urgency(c):\n    return (c[\"importance\"] or 0) / (c[\"hours\"] or 1)\n";
+/// How many offers the search shows at once: past them, typing narrows.
+const SUGGESTED: usize = 40;
+
 #[component]
 pub(super) fn FilterBar() -> Element {
 	let ctx = use_context::<Ctx>();
@@ -48,7 +53,7 @@ pub(super) fn FilterBar() -> Element {
 				ScopeLine { scope: lens.scope.clone() } // wider, it sits beside the workspace's name
 			}
 			div { class: if compact { "flex items-center gap-2" } else { "flex flex-wrap items-start gap-2" },
-				Filters { lens: lens.clone() }
+				Filters {}
 				Search { key: "{of}", search: lens.search.clone(), scope: lens.scope.clone() }
 				IconBtn {
 					glyph: Glyph::Code,
@@ -59,16 +64,16 @@ pub(super) fn FilterBar() -> Element {
 				if compact {
 					Popover { open: sorting(), on_open_change: move |v| sorting.set(v),
 						PopoverTrigger { class: "inline-flex size-7 shrink-0 items-center justify-center rounded-[var(--control-radius)] text-ink-soft hover:bg-hover", aria_label: "Order", Icon { glyph: Glyph::Sort } }
-						PopoverContent { align: "end", class: "w-72 rounded-[var(--radius)] border border-border bg-popover p-2 text-ink", SortLabels { order: lens.sort.clone() } }
+						PopoverContent { align: "end", class: "w-72 rounded-[var(--radius)] border border-border bg-popover p-2 text-ink", SortLabels { order: lens.sort.clone(), script: lens.script.clone() } }
 					}
 				} else {
-					SortLabels { order: lens.sort.clone() }
+					SortLabels { order: lens.sort.clone(), script: lens.script.clone() }
 				}
 			}
 			if scripted {
 				LensScript { lens: lens.clone(), onclose: move |()| scripting.set(Some(false)) }
 			}
-			FacetBar { lens, wrap: !compact, Refresh {} }
+			FacetBar { search: lens.search, wrap: !compact, Refresh {} }
 		}
 	}
 }
@@ -292,14 +297,18 @@ fn StartFrom(scope: Slice, onleave: EventHandler<()>) -> Element {
 	}
 }
 
-/// The search as typed; while it doesn't parse, the tiles stay on the last that did. Flashed as the scope changes
-/// under it: what it leaves out is no longer what it did.
+/// The search as typed, the word at the caret completed from what the facets offer (GitHub's search bar); while it
+/// doesn't parse, the tiles stay on the last that did. Flashed as the scope changes under it: what it leaves out is no
+/// longer what it did.
 #[component]
 fn Search(search: Query, scope: Slice) -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut typed = use_signal(|| search.to_string());
 	let mut seen = use_signal(|| scope.clone());
 	let mut flashes = use_signal(|| 0u32);
+	let mut field = use_signal(|| None::<web_sys::HtmlInputElement>);
+	let mut caret = use_signal(|| None::<usize>); // none: nothing is offered
+	let mut active = use_signal(|| None::<usize>); // none: Enter and Tab are the field's
 	use_effect(use_reactive!(|scope| {
 		if *seen.peek() != scope {
 			seen.set(scope);
@@ -310,10 +319,47 @@ fn Search(search: Query, scope: Slice) -> Element {
 	}));
 	use_effect(use_reactive!(|search| {
 		if typed.peek().parse::<Query>().ok().as_ref() != Some(&search) {
-			typed.set(search.to_string()); // rewritten by a facet or a chip
+			typed.set(search.to_string()); // rewritten by a facet, a chip or Back
+			caret.set(None);
 		}
 	}));
 	let error = typed.read().parse::<Query>().err().map(|e| e.to_string());
+	let completion = caret().and_then(|at| ctx.offers.read().as_ref()?.complete(&typed.read(), at));
+	let offers: Vec<Offer> = completion.iter().flat_map(|c| c.offers.iter().take(SUGGESTED).cloned()).collect();
+	let (expanded, listed) = (!offers.is_empty(), completion.clone());
+	let mut enter = move |text: String| {
+		if let Ok(search) = text.parse::<Query>() {
+			ctx.edit_lens(WorkspacePart::Search(search));
+		}
+		typed.set(text);
+	};
+	let mut follow = move || {
+		let at = field
+			.peek()
+			.as_ref()
+			.and_then(|f| f.selection_start().expect("a text field has a selection"))
+			.map(|u| byte_at(&typed.peek(), u));
+		caret.set(at);
+		let word = at.and_then(|at| ctx.offers.peek().as_ref()?.complete(&typed.peek(), at));
+		active.set(word.filter(|c| !c.at.is_empty() || !matches!(c.offers[0], Offer::Key(_))).map(|_| 0)); // a word not begun picks nothing yet
+	};
+	let mut accept = move |completion: &Completion, offer: &Offer| {
+		let now = typed.peek().clone();
+		let rest = &now[completion.at.end..];
+		let space = offer.ends() && !rest.starts_with(' ');
+		let text = format!("{}{}{}{rest}", &now[..completion.at.start], offer.text(), if space { " " } else { "" });
+		let to = completion.at.start + offer.text().len() + usize::from(space);
+		let utf16 = text[..to].encode_utf16().count() as u32;
+		enter(text);
+		caret.set(Some(to));
+		active.set((!offer.ends()).then_some(0)); // a key opens its values, the first picked
+		spawn(async move {
+			gloo_timers::future::sleep(std::time::Duration::ZERO).await; // once the field holds the text
+			if let Some(f) = field.peek().as_ref() {
+				f.set_selection_range(utf16, utf16).expect("a text field takes a selection");
+			}
+		});
+	};
 	rsx! {
 		label {
 			class: if error.is_some() { "relative flex h-7 min-w-64 flex-1 items-center gap-2 rounded-[var(--control-radius)] border border-accent-error px-2" } else { "relative flex h-7 min-w-64 flex-1 items-center gap-2 rounded-[var(--control-radius)] border border-input px-2 focus-within:border-ring" },
@@ -325,30 +371,166 @@ fn Search(search: Query, scope: Slice) -> Element {
 			input {
 				class: "min-w-0 flex-1 bg-transparent text-mono text-ink outline-none placeholder:text-ink-faint",
 				aria_label: "Search",
+				role: "combobox",
+				aria_expanded: expanded,
+				aria_autocomplete: "list",
 				value: typed(),
 				placeholder: "repo:, state:, assignee:, author:, mentions:, t:, i:>=5, updated:>@today-1w, OR, ( ) or words in titles and bodies",
 				spellcheck: "false",
+				onmounted: move |e| field.set(Some(e.as_web_event().unchecked_into())),
 				oninput: move |e: FormEvent| {
-					typed.set(e.value());
-					if let Ok(search) = e.value().parse::<Query>() {
-						ctx.edit_lens(WorkspacePart::Search(search));
+					enter(e.value());
+					follow();
+				},
+				onfocus: move |_| follow(),
+				onclick: move |_| follow(),
+				onblur: move |_| caret.set(None),
+				onkeyup: move |e: KeyboardEvent| {
+					if matches!(e.key(), Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End) {
+						follow();
 					}
 				},
+				onkeydown: {
+					let completion = completion.clone();
+					move |e: KeyboardEvent| {
+						let Some(completion) = completion.as_ref() else { return };
+						let shown = completion.offers.len().min(SUGGESTED);
+						match e.key() {
+							Key::ArrowDown => {
+								e.prevent_default();
+								active.set(Some(active().map_or(0, |a| (a + 1) % shown)));
+							}
+							Key::ArrowUp => {
+								e.prevent_default();
+								active.set(Some(active().map_or(shown - 1, |a| (a + shown - 1) % shown)));
+							}
+							Key::Enter | Key::Tab if let Some(at) = active() => {
+								e.prevent_default();
+								accept(completion, &completion.offers[at.min(shown - 1)]);
+							}
+							Key::Escape => {
+								e.stop_propagation();
+								caret.set(None);
+							}
+							_ => {}
+						}
+					}
+				},
+			}
+			if let Some(completion) = listed {
+				div { class: "absolute top-full left-0 z-30 mt-1 flex max-h-80 w-[min(30rem,100%)] flex-col gap-0.5 overflow-y-auto rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
+					role: "listbox",
+					aria_label: "Suggestions",
+					for (i , offer) in offers.into_iter().enumerate() {
+						button {
+							key: "{offer.text()}",
+							r#type: "button",
+							role: "option",
+							aria_selected: active() == Some(i),
+							class: if active() == Some(i) { "flex h-7 shrink-0 items-center gap-2 rounded-[var(--control-radius)] bg-hover px-2 text-left" } else { "flex h-7 shrink-0 items-center gap-2 rounded-[var(--control-radius)] px-2 text-left" },
+							onmouseenter: move |_| active.set(Some(i)),
+							onmousedown: {
+								let completion = completion.clone();
+								let offer = offer.clone();
+								move |e: MouseEvent| {
+									e.prevent_default(); // the field keeps focus, and its caret
+									accept(&completion, &offer);
+								}
+							},
+							Suggested { offer: offer.clone() }
+						}
+					}
+				}
 			}
 		}
 	}
 }
 
+/// One offer as the list shows it: a key with what it narrows by, a value as a card shows it, with how many cards here take it.
+#[component]
+fn Suggested(offer: Offer) -> Element {
+	let ctx = use_context::<Ctx>();
+	let count = |n: usize| rsx! { span { class: "text-mono-s text-ink-soft tabular-nums", "data-count": "", "{n}" } };
+	match offer {
+		Offer::Key(facet) => rsx! {
+			span { class: "text-mono text-ink", "{facet}:" }
+			span { class: "flex-1 truncate text-body-s text-ink-soft", "{about(facet)}" }
+		},
+		Offer::Operator(op) => rsx! {
+			span { class: "text-mono text-ink", "{op}" }
+			span { class: "flex-1 truncate text-body-s text-ink-soft", if op == "OR" { "either side holds" } else { "both sides hold" } }
+		},
+		Offer::Value {
+			facet: Facet::Label,
+			value: label,
+			count: n,
+		}
+		| Offer::Label { label, count: n } => {
+			let color = ctx.board.read().colors.values().find_map(|c| c.get(&label).copied());
+			rsx! {
+				span { class: "flex-1 truncate", Chip { tone: Tone::from(color), color, "{label}" } }
+				{count(n)}
+			}
+		}
+		Offer::Value {
+			facet: Facet::Assignee | Facet::Author | Facet::Mentions,
+			value,
+			count: n,
+		} if value != "none" => rsx! {
+			if value != "@me" {
+				Avatar { login: value.clone() }
+			}
+			span { class: "flex-1 truncate text-mono text-ink", "{value}" }
+			{count(n)}
+		},
+		Offer::Value { value, count: n, .. } => rsx! {
+			span { class: "flex-1 truncate text-mono text-ink", "{value}" }
+			{count(n)}
+		},
+	}
+}
+
+/// What a clause of `facet` narrows by.
+fn about(facet: Facet) -> &'static str {
+	match facet {
+		Facet::Repo => "a repo: owner/repo, owner/* or its name",
+		Facet::Assignee => "who it is assigned to",
+		Facet::Author => "who opened it",
+		Facet::Mentions => "who its body and comments mention",
+		Facet::State => "a bucket of a workflow, its own under it",
+		Facet::Type => "its type",
+		Facet::Importance => "importance 0–9, or a bound: >=5",
+		Facet::Hours => "hours it takes, or a bound: <=3",
+		Facet::Label => "a label",
+		Facet::Is => "open, closed, blocked, conflicted, issue or pr",
+		Facet::Created => "the day it was opened, or a bound: >=@today-1w",
+		Facet::Updated => "the day it last changed, or a bound",
+		Facet::Closed => "the day it closed, or a bound",
+	}
+}
+
+/// The byte `utf16` code units into `s` (a field's caret) falls at.
+fn byte_at(s: &str, utf16: u32) -> usize {
+	let mut seen = 0;
+	s.char_indices()
+		.find(|(_, c)| {
+			let past = seen >= utf16 as usize;
+			seen += c.len_utf16();
+			past
+		})
+		.map_or(s.len(), |(at, _)| at)
+}
+
 /// The whole order, first key first, each a label: a click reverses it, a drag (or an arrow key) moves it.
 #[component]
-fn SortLabels(order: Order) -> Element {
+fn SortLabels(order: Order, script: Option<String>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let order = order.keys().to_vec();
 	let offered: Vec<SortKey> = [SortKey::Rank, SortKey::Created, SortKey::Updated, SortKey::Importance, SortKey::Hours]
 		.into_iter()
 		.chain(ctx.workflows().into_keys().map(SortKey::State))
 		.chain([SortKey::Number, SortKey::Assignee(vec![Person::Me])])
-		.chain(ctx.lens.read().iter().flat_map(|l| defs(l.script.as_deref().unwrap_or_default())).map(SortKey::Fn))
+		.chain(defs(script.as_deref().unwrap_or_default()).into_iter().map(SortKey::Fn))
 		.filter(|by| !order.iter().any(|s| s.by == *by || matches!((&s.by, by), (SortKey::Assignee(_), SortKey::Assignee(_)))))
 		.collect();
 	let mut dragged = use_signal(|| None::<usize>);
@@ -587,7 +769,7 @@ fn gist(lens: &Lens) -> String {
 /// Every filter the viewer may apply (Figma: FiltersMenu): starred, then the team's, then their own; and the lens as it
 /// stands saved as one.
 #[component]
-fn Filters(lens: Lens) -> Element {
+fn Filters() -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut open = use_signal(|| false);
 	let mut naming = use_signal(|| false);
@@ -647,18 +829,17 @@ fn Filters(lens: Lens) -> Element {
 				if naming() {
 					NameForm {
 						placeholder: "name this filter",
-						on_name: {
-							let lens = lens.clone();
-							move |name: String| {
-								naming.set(false);
-								open.set(false);
-								let lens = lens.clone();
-								spawn(async move {
-									if ctx.keep(LibraryEdit::Keep(Kept::Filter { name: name.clone(), lens })).await {
-										ctx.say("filter", toast::Tone::Success, format!("Saved the lens as {name}"), None);
-									}
-								});
-							}
+						on_name: move |name: String| {
+							naming.set(false);
+							open.set(false);
+							let Some(lens) = ctx.lens_now() else {
+								return ctx.none_open();
+							};
+							spawn(async move {
+								if ctx.keep(LibraryEdit::Keep(Kept::Filter { name: name.clone(), lens })).await {
+									ctx.say("filter", toast::Tone::Success, format!("Saved the lens as {name}"), None);
+								}
+							});
 						},
 						on_cancel: move |()| naming.set(false),
 					}
@@ -692,7 +873,7 @@ fn LensScript(lens: Lens, onclose: EventHandler<()>) -> Element {
 		.map_or(0, |h| h.len()); // what the search can't run, it shows nothing of
 	let key = applied.as_ref().and_then(|a| a.sort.keys().iter().find(|s| matches!(s.by, SortKey::Fn(_))).cloned());
 	let shown: Option<Vec<usize>> = applied.as_ref().and_then(|a| {
-		let mut hits = a.search.run(&ctx.within().ok()?, &board.cards, me.as_deref()).ok()?;
+		let mut hits = ctx.hits.read().clone()?.ok()?;
 		a.sort.apply(&board.cards, &mut hits, &ctx.workflows(), me.as_deref(), &ctx.keys()).ok()?;
 		Some(hits)
 	});

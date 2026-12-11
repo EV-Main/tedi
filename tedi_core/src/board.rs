@@ -9,6 +9,10 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tedi_utils::search::{Candidate, Ranking, SearchKind};
+
+mod complete;
+pub use complete::{Completion, Offer, Offers};
 
 use crate::{
 	Events, IssueLink, LinkedPr, MilestoneLink, NodeLink, PrState, RepoInfo, Review, Sprint, Status, blockers,
@@ -18,6 +22,9 @@ use crate::{
 	rank::Rank,
 	workflow::{State, Trees, WorkflowError},
 };
+
+/// Cards a step of [`Query::running`] reads: what the caller may yield between.
+pub const SLICE: usize = 128;
 
 /// Each `fn:` key's value of each card, by card index; `None`: unset.
 pub type Keys = HashMap<String, Vec<Option<Computed>>>;
@@ -363,8 +370,6 @@ pub enum QueryError {
 	Text(String),
 	#[error(transparent)]
 	Point(#[from] BadName),
-	#[error(transparent)]
-	Search(#[from] tedi_utils::search::SearchError),
 	#[error("{0} was read without its body, which free text searches")]
 	Unbodied(IssueLink),
 }
@@ -384,33 +389,56 @@ pub struct Query {
 impl Query {
 	/// Indices into `cards` of those `within` leaves in that match, best first: by free text when there is any, else by rank.
 	pub fn run(&self, within: &Within, cards: &[Arc<Card>], me: Option<&str>) -> Result<Vec<usize>, QueryError> {
+		self.running(within, cards, me).find_map(|step| step).expect("a run ends in its result")
+	}
+
+	/// [`Self::run`], [`SLICE`] cards a step: `None` until the last, which is the result.
+	pub fn running<'a>(&'a self, within: &'a Within, cards: &'a [Arc<Card>], me: Option<&'a str>) -> impl Iterator<Item = Option<Result<Vec<usize>, QueryError>>> + 'a {
 		let asking = Asking::new(cards, me);
-		let passing: Vec<usize> = (0..cards.len())
-			.filter(|&i| within.holds(&cards[i], &asking) && self.all.iter().all(|e| e.holds(&cards[i], &asking)))
-			.collect();
-		if self.text.is_empty() {
-			let mut sorted = passing;
-			sorted.sort_by_key(|&i| {
-				let Card { rank, importance, link, .. } = &*cards[i];
-				(std::cmp::Reverse(*rank), importance.is_none(), link.project(), link.number()) // rank counts an unset `i:` as its default
-			});
-			return Ok(sorted);
-		}
-		let candidates = passing
-			.iter()
-			.map(|&i| {
-				let card = &cards[i];
-				Ok(tedi_utils::search::Candidate {
-					title: card.title.as_str().into(),
-					context: vec![card.link.project().to_string()],
-					body: card.body.as_deref().ok_or_else(|| QueryError::Unbodied(card.link.clone()))?.into(),
-				})
-			})
-			.collect::<Result<Vec<_>, QueryError>>()?;
-		Ok(tedi_utils::search::rank(candidates, tedi_utils::search::SearchKind::Fuzzy, &self.text)?
-			.into_iter()
-			.map(|i| passing[i])
-			.collect())
+		let mut ranking = (!self.text.is_empty()).then(|| Ranking::try_new(SearchKind::Fuzzy, &self.text).expect("fuzzy terms parse whatever they are"));
+		let (mut passing, mut at, mut ended) = (Vec::new(), 0, false);
+		std::iter::from_fn(move || {
+			if ended {
+				return None;
+			}
+			let end = cards.len().min(at + SLICE);
+			for (i, card) in cards.iter().enumerate().take(end).skip(at) {
+				if !(within.holds(card, &asking) && self.all.iter().all(|e| e.holds(card, &asking))) {
+					continue;
+				}
+				match (&mut ranking, card.body.as_deref()) {
+					(None, _) => passing.push(i),
+					(Some(_), None) => {
+						ended = true;
+						return Some(Some(Err(QueryError::Unbodied(card.link.clone()))));
+					}
+					(Some(ranking), Some(body)) => ranking.feed(
+						i,
+						Candidate {
+							title: card.title.as_str().into(),
+							context: vec![card.link.project().to_string()],
+							body: body.into(),
+						},
+					),
+				}
+			}
+			at = end;
+			if at < cards.len() {
+				return Some(None);
+			}
+			ended = true;
+			Some(Some(Ok(match ranking.take() {
+				Some(ranking) => ranking.finish(),
+				None => {
+					let mut sorted = std::mem::take(&mut passing);
+					sorted.sort_by_key(|&i| {
+						let Card { rank, importance, link, .. } = &*cards[i];
+						(std::cmp::Reverse(*rank), importance.is_none(), link.project(), link.number()) // rank counts an unset `i:` as its default
+					});
+					sorted
+				}
+			})))
+		})
 	}
 
 	/// Picks `value` of `facet` (`exclude`: rules it out), dropping it from the clause of the other
@@ -1335,7 +1363,7 @@ impl Filter {
 	}
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, strum::Display, strum::EnumString)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, strum::Display, strum::EnumIter, strum::EnumString)]
 #[strum(serialize_all = "snake_case")]
 enum Is {
 	Open,
@@ -2635,5 +2663,66 @@ mod tests {
 		Crash on save · bump deps
 		[Tally { value: "bug", count: 2, picked: None }, Tally { value: "chore", count: 1, picked: None }]
 		"#);
+	}
+
+	fn completes(offers: &Offers, typed: &str) -> (String, Vec<String>) {
+		let done = offers.complete(typed, typed.len()).expect("something completes it");
+		(typed[done.at].to_string(), done.offers.iter().map(Offer::text).collect())
+	}
+
+	#[test]
+	fn a_word_completes_to_the_facets_named_so() {
+		let offers = Offers::new(
+			&Within::default(),
+			&Board {
+				cards: cards(),
+				..Default::default()
+			},
+			Some("ann"),
+			&kanban(),
+		);
+		let (at, keys) = completes(&offers, "repo:app as");
+		assert_eq!((at.as_str(), &keys[..]), ("as", &["assignee:".to_string()][..]));
+		assert_eq!(completes(&offers, "-as").0, "as", "what rules out is no part of the key");
+		assert_eq!(offers.complete("fix", 3), None, "free text completes to nothing");
+	}
+
+	#[test]
+	fn a_value_replaces_its_own_item_with_what_the_cards_take_most_first() {
+		let offers = Offers::new(
+			&Within::default(),
+			&Board {
+				cards: cards(),
+				..Default::default()
+			},
+			Some("ann"),
+			&kanban(),
+		);
+		let (at, values) = completes(&offers, "-(assignee:");
+		assert_eq!(at, "");
+		assert_eq!(values[..3], ["@me", "ann", "bob"], "{values:?}");
+		let (at, values) = completes(&offers, "label:t:bug,t:");
+		assert_eq!(at, "t:");
+		assert!(!values.contains(&"t:bug".to_string()), "{values:?}");
+		assert!(values.contains(&"t:chore".to_string()), "{values:?}");
+		let (_, states) = completes(&offers, "state:kanban/tr");
+		assert_eq!(states[0], "kanban/triage");
+	}
+
+	#[test]
+	fn a_label_no_facet_prefixes_completes_bare() {
+		let offers = Offers::new(
+			&Within::default(),
+			&Board {
+				cards: cards(),
+				..Default::default()
+			},
+			None,
+			&kanban(),
+		);
+		assert_eq!(completes(&offers, "-c:"), ("c:".to_string(), vec!["c:ci".to_string()]));
+		let (_, keys) = completes(&offers, "c");
+		assert!(keys.contains(&"c:ci".to_string()), "{keys:?}");
+		assert!(keys.contains(&"created:".to_string()), "{keys:?}");
 	}
 }

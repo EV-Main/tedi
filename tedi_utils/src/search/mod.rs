@@ -55,32 +55,64 @@ pub enum SearchError {
 
 /// Indices of the candidates matching `query`, best first.
 pub fn rank(candidates: Vec<Candidate<'_>>, kind: SearchKind, query: &str) -> Result<Vec<usize>, SearchError> {
-	let query = Query::parse(kind, query)?;
-	let prepared: Vec<Prepared> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
-	Ok(ranked(&prepared, &query).into_iter().map(|(index, _)| index).collect())
+	let mut ranking = Ranking::try_new(kind, query)?;
+	for (index, candidate) in candidates.into_iter().enumerate() {
+		ranking.feed(index, candidate);
+	}
+	Ok(ranking.finish())
+}
+
+/// [`rank`] over candidates fed one at a time, each under an index of its own, which is also the final tiebreak.
+pub struct Ranking {
+	query: Query,
+	/// `(score, index, in_row)`
+	scored: Vec<(i32, usize, bool)>,
+}
+impl Ranking {
+	pub fn try_new(kind: SearchKind, query: &str) -> Result<Self, SearchError> {
+		Ok(Self {
+			query: Query::parse(kind, query)?,
+			scored: Vec::new(),
+		})
+	}
+
+	pub fn feed(&mut self, index: usize, candidate: Candidate<'_>) {
+		let prepared = Prepared::new(index, candidate);
+		if let Some(hit) = with_matcher(|m| self.query.score(&prepared, m)) {
+			self.scored.push((hit.score, prepared.index, hit.in_row));
+		}
+	}
+
+	/// Indices of the matches, best first.
+	pub fn finish(self) -> Vec<usize> {
+		self.sorted().map(|(index, _)| index).collect()
+	}
+
+	/// `(index, in_row)` of the matches, best first.
+	fn sorted(mut self) -> impl Iterator<Item = (usize, bool)> {
+		self.scored.sort_by_key(|&(score, index, _)| (Reverse(score), index));
+		self.scored.into_iter().map(|(_, index, in_row)| (index, in_row))
+	}
 }
 
 /// 0 matches → `None`; 1, or 1 with every term contiguous in its row → it; else interactive picker over all candidates, prefilled with `query`.
 #[cfg(feature = "picker")]
 pub async fn pick(candidates: Vec<Candidate<'static>>, kind: SearchKind, query: Option<&str>) -> Result<Option<usize>, SearchError> {
-	let prepared: Vec<Prepared<'static>> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
+	let prepared = |candidates: Vec<Candidate<'static>>| candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
 	let Some(q) = query else {
-		return picker::run(prepared, kind, "").await;
+		return picker::run(prepared(candidates), kind, "").await;
 	};
-	let shortlist = ranked(&prepared, &Query::parse(kind, q)?);
+	let mut ranking = Ranking::try_new(kind, q)?;
+	for (index, candidate) in candidates.iter().cloned().enumerate() {
+		ranking.feed(index, candidate);
+	}
+	let shortlist: Vec<(usize, bool)> = ranking.sorted().collect();
 	let in_row: Vec<usize> = shortlist.iter().filter_map(|&(index, in_row)| in_row.then_some(index)).collect();
 	match (&shortlist[..], &in_row[..]) {
 		([], _) => Ok(None),
 		([(only, _)], _) | (_, [only]) => Ok(Some(*only)),
-		_ => picker::run(prepared, kind, q).await,
+		_ => picker::run(prepared(candidates), kind, q).await,
 	}
-}
-
-/// `(index, in_row)` of the matches, best first.
-fn ranked(prepared: &[Prepared], query: &Query) -> Vec<(usize, bool)> {
-	let mut scored: Vec<(i32, usize, bool)> = with_matcher(|m| prepared.iter().filter_map(|p| query.score(p, m).map(|hit| (hit.score, p.index, hit.in_row))).collect());
-	scored.sort_by_key(|&(score, index, _)| (Reverse(score), index));
-	scored.into_iter().map(|(_, index, in_row)| (index, in_row)).collect()
 }
 
 thread_local! {

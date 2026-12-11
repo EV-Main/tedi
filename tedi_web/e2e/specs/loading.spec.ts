@@ -5,7 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 const bars = (within: Page | Locator) => within.getByRole("progressbar", { name: "Loading" });
 const shelf = (page: Page, name: string) => page.locator("aside").getByRole("link", { name, exact: true });
 const tile = (page: Page) => page.locator('.tl-render-overlay[data-tile="0"]').filter({ visible: true }).first();
-const search = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search", exact: true });
 const cards = (within: Page | Locator) => within.locator('a[href*="issue=service-arb/"]');
 const reads = async (bar: Locator, percent: number) => {
   await expect(bar).toHaveText(`${percent}%`);

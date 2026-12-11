@@ -185,7 +185,7 @@ pub(super) fn Field(card: Arc<Card>, shown: Shown) -> Element {
 				.labels
 				.iter()
 				.filter(|l| !scheme_label(l))
-				.map(|l| (l.clone(), Tone::of(label_color(&ctx, &card, l))))
+				.map(|l| (l.clone(), Tone::from(label_color(&ctx, &card, l))))
 				.collect();
 			rsx! {
 				for (l , tone) in labels {
@@ -242,9 +242,10 @@ impl Tone {
 			Tone::Purple => "border-chart-6 text-chart-6",
 		}
 	}
-
-	/// The tone nearest a label's GitHub colour: its hue picks it, a washed-out one is neutral.
-	fn of(color: Option<Color>) -> Tone {
+}
+/// The tone nearest a label's GitHub colour: its hue picks it, a washed-out one is neutral.
+impl From<Option<Color>> for Tone {
+	fn from(color: Option<Color>) -> Tone {
 		let Some(Color([r, g, b])) = color else { return Tone::Neutral };
 		let [r, g, b] = [r, g, b].map(|c| f32::from(c) / 255.);
 		let (max, min) = (r.max(g).max(b), r.min(g).min(b));
