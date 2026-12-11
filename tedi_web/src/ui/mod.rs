@@ -28,7 +28,7 @@ mod workspace;
 use std::{
 	collections::{BTreeMap, HashMap, HashSet},
 	rc::Rc,
-	sync::Arc,
+	sync::{Arc, Weak},
 };
 
 use dioxus::{
@@ -40,8 +40,8 @@ use futures::StreamExt as _;
 use icons::{Glyph, Icon};
 use tedi_core::{
 	IssueLink, MilestoneLink,
-	board::{Board, Card, Holds, Keys, Line, Part, Query, Scope, Shown, Slice, SortKey, Source, Target, Within},
-	chain::Point,
+	board::{Board, Card, Holds, Keys, Line, Offers, Part, Query, QueryError, Scope, Shown, Slice, SortKey, Source, Target, Within},
+	chain::{Orgs, Point},
 	conflict::{CommentEdit, Conflict, Edited},
 	workflow::Workflow,
 };
@@ -75,6 +75,8 @@ const SETTLES: std::time::Duration = std::time::Duration::from_millis(800);
 const HELD: std::time::Duration = std::time::Duration::from_millis(400);
 /// A wait of so many ms is one.
 const NOTICED: f64 = 200.0;
+/// How long a search runs before it lets what was typed in.
+const SEARCH_SLICE_MS: f64 = 6.0;
 const PANEL_MIN: MinSize = MinSize::Rem { w: 16.0, h: 8.0 };
 
 /// The most a browser carries for a page that is gone.
@@ -86,6 +88,37 @@ pub fn App() -> Element {
 		Fonts {}
 		Shell {}
 	}
+}
+
+/// Why a search shows nothing.
+#[derive(Clone, Debug, PartialEq)]
+enum Missed {
+	/// Something it reads was read without its body: the board is being read again with them.
+	Unbodied,
+	Why(String),
+}
+impl From<QueryError> for Missed {
+	fn from(e: QueryError) -> Self {
+		match e {
+			QueryError::Unbodied(_) => Missed::Unbodied,
+			e => Missed::Why(e.to_string()),
+		}
+	}
+}
+
+struct Searched {
+	search: Query,
+	within: Within,
+	/// Weak: a board since read again is let go of, while no other card can take its place.
+	cards: Vec<Weak<Card>>,
+	hits: Result<Vec<usize>, Missed>,
+}
+
+/// What `scope` leaves of `board` with the lens script's drops.
+fn within(scope: &Slice, board: &Board, orgs: &Orgs, lensed: &Result<logic::Lensed, String>) -> Result<Within, String> {
+	let within = scope.within(board, orgs).ok_or_else(|| format!("nothing of {scope} is on the board: pick another scope"))?;
+	let dropped = lensed.as_ref().map_err(|why| format!("the lens script fails: {why}"))?.dropped.clone();
+	Ok(within.without(dropped))
 }
 
 /// Shared by every tile.
@@ -110,6 +143,12 @@ struct Ctx {
 	applied: Signal<Option<Lens>>,
 	/// What its script makes of the board; the error: why it shows nothing.
 	lensed: Memo<Result<logic::Lensed, String>>,
+	/// `applied`'s search over `board`, within its scope; none while none is open.
+	hits: Memo<Option<Result<Vec<usize>, Missed>>>,
+	/// A search run ahead of its lens being applied, as it was run: `hits` takes it while it is of the same board.
+	searched: Signal<Option<Searched>>,
+	/// What the search's facets offer as it is typed: read once per board and scope.
+	offers: Memo<Option<Offers>>,
 	/// The server's, as last read.
 	stored: Signal<Board>,
 	/// The units the last read left, by the hash naming each, their cards as ranked: a read again is told which it keeps.
@@ -292,12 +331,36 @@ impl Ctx {
 	fn within(&self) -> Result<Within, String> {
 		match &*self.applied.read() {
 			None => Ok(Within::default()),
-			Some(Lens { scope, .. }) => {
-				let within = self.left_in(scope).ok_or_else(|| format!("nothing of {scope} is on the board: pick another scope"))?;
-				let dropped = self.lensed.read().as_ref().map_err(|why| format!("the lens script fails: {why}"))?.dropped.clone();
-				Ok(within.without(dropped))
-			}
+			Some(Lens { scope, .. }) => within(scope, &self.board.read(), &self.orgs(), &self.lensed.read()),
 		}
+	}
+
+	/// Runs `lens`'s search a slice at a time, what is typed meanwhile getting in between, for `hits` to take once
+	/// it is applied. Only a search edited under the scope and script applied: what it runs within is known then.
+	async fn search_ahead(self, lens: &Lens) {
+		let Some(was) = self.applied.peek().clone() else { return };
+		if (&was.scope, &was.script) != (&lens.scope, &lens.script) || was.search == lens.search {
+			return;
+		}
+		let Ok(within) = self.within() else { return }; // `hits` says why, once it is applied
+		let (search, cards, me) = (lens.search.clone(), self.board.peek().cards.clone(), self.me());
+		let clock = web_sys::window().expect("runs in a browser").performance().expect("a browser's window has one");
+		let mut steps = search.running(&within, &cards, me.as_deref());
+		let mut since = clock.now();
+		let hits = loop {
+			match steps.next().expect("a run ends in its result") {
+				Some(hits) => break hits.map_err(Missed::from),
+				None if clock.now() - since > SEARCH_SLICE_MS => {
+					gloo_timers::future::sleep(std::time::Duration::ZERO).await;
+					since = clock.now();
+				}
+				None => {}
+			}
+		};
+		drop(steps);
+		let cards = cards.iter().map(Arc::downgrade).collect();
+		let mut searched = self.searched;
+		searched.set(Some(Searched { search, within, cards, hits }));
 	}
 
 	/// What the open workspace's `fn:` keys give each card; none while its script fails, when no card shows.
@@ -1207,6 +1270,36 @@ fn Shell() -> Element {
 					.collect();
 				(script, keys)
 			});
+			let lensed = Memo::new(move || {
+				let (script, keys) = &*scripted.read();
+				logic::lensed(&board.read(), script.as_deref(), keys, setup.read().as_ref().and_then(|s| s.me.clone()))
+			});
+			let searched = Signal::new(None::<Searched>);
+			let hits = Memo::new(move || {
+				let applied = applied.read();
+				let Lens { search, scope, .. } = applied.as_ref()?;
+				let (board, setup) = (board.read(), setup.read());
+				let setup = setup.as_ref().expect("a lens is applied once setup arrived");
+				let within = match within(scope, &board, &setup.orgs, &lensed.read()) {
+					Ok(within) => within,
+					Err(why) => return Some(Err(Missed::Why(why))),
+				};
+				if let Some(ahead) = &*searched.peek()
+					&& ahead.search == *search
+					&& ahead.within == within
+					&& ahead.cards.len() == board.cards.len()
+					&& ahead.cards.iter().zip(&board.cards).all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)))
+				{
+					return Some(ahead.hits.clone());
+				}
+				Some(search.run(&within, &board.cards, setup.me.as_deref()).map_err(Missed::from))
+			});
+			let offers = Memo::new(move || {
+				let (board, setup, applied) = (board.read(), setup.read(), applied.read());
+				let (setup, Lens { scope, .. }) = (setup.as_ref()?, applied.as_ref()?);
+				let within = within(scope, &board, &setup.orgs, &lensed.read()).unwrap_or_default(); // nothing of it is on the board: offered from all of it
+				Some(Offers::new(&within, &board, setup.me.as_deref(), &setup.workflows))
+			});
 			Ctx {
 				setup,
 				library,
@@ -1217,10 +1310,10 @@ fn Shell() -> Element {
 				joined,
 				lens,
 				applied,
-				lensed: Memo::new(move || {
-					let (script, keys) = &*scripted.read();
-					logic::lensed(&board.read(), script.as_deref(), keys, setup.read().as_ref().and_then(|s| s.me.clone()))
-				}),
+				lensed,
+				hits,
+				searched,
+				offers,
 				stored,
 				units: Signal::new(HashMap::new()),
 				bodied: Signal::new(false),
@@ -1326,7 +1419,11 @@ fn Shell() -> Element {
 			(false, true) => applied.set(now),
 			(false, false) => holding.set(Some(spawn(async move {
 				gloo_timers::future::sleep(HELD).await;
-				applied.set(ctx.lens.peek().clone());
+				let now = ctx.lens.peek().clone();
+				if let Some(now) = &now {
+					ctx.search_ahead(now).await;
+				}
+				applied.set(now);
 			}))),
 		}
 	});

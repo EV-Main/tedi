@@ -10,14 +10,14 @@ use ev_lib::uikit_dioxus::Logo;
 use strum::IntoEnumIterator as _;
 use tedi_core::{
 	IssueLink, MilestoneLink, NodeLink,
-	board::{GroupBy, Lift, Order, Placed, QueryError, Shown, Target, Within, group},
+	board::{GroupBy, Lift, Order, Placed, Shown, Target, Within, group},
 	workflow::State,
 };
 use tilers::dioxus::{Band, Config, DockPanel, Group, Hidden, Keys, LockScope, MinSize, PackedApi, PackedArea, PanelId, Tile, model::packed::GridState};
 
 pub(super) use super::card::CardView;
 use super::{
-	Ctx, Need, Seen,
+	Ctx, Missed, Need, Seen,
 	icons::{Glyph, Icon},
 	issue::Markdown,
 	kit::MenuItem,
@@ -250,9 +250,10 @@ pub(super) fn outcome(ctx: &Ctx, by: &Boxing) -> Option<Result<Groups, String>> 
 		Err(why) => return Some(Err(why)),
 	};
 	let run = || -> Result<Groups, String> {
-		let mut hits = match lens.search.run(&within, cards, ctx.me().as_deref()) {
-			Err(QueryError::Unbodied(_)) => return Ok(Vec::new()), // behind the loader: its need reads bodies
-			hits => hits.map_err(|e| e.to_string())?,
+		let mut hits = match ctx.hits.read().clone().expect("a lens is applied") {
+			Err(Missed::Unbodied) => return Ok(Vec::new()), // behind the loader: its need reads bodies
+			Err(Missed::Why(why)) => return Err(why),
+			Ok(hits) => hits,
 		};
 		lens.sort.apply(cards, &mut hits, &workflows, ctx.me().as_deref(), &ctx.keys()).map_err(|e| e.to_string())?;
 		group(cards, &hits, by, &workflows, &within).map_err(|e| e.to_string())

@@ -8,7 +8,7 @@ const add = async (page: Page, key: string) => {
   await strip(page).getByRole("button", { name: "Add a sort key" }).click();
   await strip(page).getByRole("button", { name: key, exact: true }).click();
 };
-const search = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search", exact: true });
 const script = (page: Page) => page.getByRole("textbox", { name: "Lens script", exact: true });
 const lens = (page: Page) => page.getByRole("region", { name: "Lens script" });
 const count = (page: Page) => lens(page).locator("[data-count]");

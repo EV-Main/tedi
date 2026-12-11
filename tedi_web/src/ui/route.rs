@@ -171,7 +171,7 @@ impl Ctx {
 			main: main.and_then(|m| self.main_of(&m)),
 			issues,
 			workspace: Some(workspace),
-			search: self.lens.read().as_ref().map(|l| l.search.clone()),
+			search: self.applied.read().as_ref().map(|l| l.search.clone()), // what the tiles show: typing moves no link
 		})
 	}
 
@@ -263,6 +263,9 @@ pub(super) fn landed() -> Result<Address, String> {
 pub(super) fn use_address(ctx: Ctx) {
 	let typed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
 	use_effect(move || {
+		if ctx.applying() {
+			return; // the address is what the tiles show: Back's lens is theirs only once they catch up
+		}
 		let Some(now) = ctx.here() else { return };
 		if *ctx.moving.read() > 0 {
 			return;

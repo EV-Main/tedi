@@ -9,14 +9,14 @@ use std::{
 use dioxus::prelude::*;
 use tedi_core::{
 	IssueLink,
-	board::{Board, Computed, GroupBy, Keys, Query, QueryError},
+	board::{Board, Computed, GroupBy, Keys, Query},
 	workflow::{Bucket, Hook, Workflow},
 };
 use tedi_script::{Badge, Cards, Event, Program, Role};
 use tilers::dioxus::PanelId;
 
 use super::{
-	Ctx, Unsaved,
+	Ctx, Missed, Unsaved,
 	issue::Markdown,
 	kit::{Btn, Style},
 	script::ScriptEditor,
@@ -406,6 +406,10 @@ fn ViewLogic(name: String, shown: ReadSignal<bool>) -> Element {
 	use_effect(move || program.set(logic().map(|src| Program::load(&src, Role::View).map(Rc::new))));
 	// a view the viewer keeps nowhere remembers on this screen alone
 	let mut unkept = use_signal(|| None::<serde_json::Value>);
+	let held = use_memo({
+		let name = name.clone();
+		move || ctx.remembered(&name, true).1 // a memo: the library's edits of anything else don't run the logic
+	});
 	use_effect({
 		let name = name.clone();
 		move || {
@@ -413,7 +417,7 @@ fn ViewLogic(name: String, shown: ReadSignal<bool>) -> Element {
 				None => None,
 				Some(Err(why)) => Some(Err(why.clone())),
 				Some(Ok(p)) => {
-					let memo = ctx.remembered(&name, true).1.or_else(|| unkept());
+					let memo = held().or_else(|| unkept());
 					watch(&ctx);
 					Some(p.call(Event::OnChanged, read(memo, ctx.me()), Some(cards(ctx))).map(|w| w.badges))
 				}
@@ -563,16 +567,19 @@ fn cards(ctx: Ctx) -> Cards {
 /// Indices into the board's cards of what the open workspace shows, narrowed by `narrowed`.
 fn shown(ctx: &Ctx, narrowed: Option<&str>) -> Result<Vec<usize>, String> {
 	let lens = ctx.applied.peek().clone().ok_or("no workspace is open")?;
-	let query: Query = match narrowed {
-		Some(q) => format!("{} {q}", lens.search).parse().map_err(|e| format!("{q}: {e}"))?,
-		None => lens.search,
-	};
-	let within = ctx.within()?;
-	query.run(&within, &ctx.board.peek().cards, ctx.me().as_deref()).map_err(|e| {
-		if let QueryError::Unbodied(_) = e {
-			ctx.want_bodies(); // the logic runs again on the board read with them
+	let hits = match narrowed {
+		Some(q) => {
+			let query: Query = format!("{} {q}", lens.search).parse().map_err(|e| format!("{q}: {e}"))?;
+			query.run(&ctx.within()?, &ctx.board.peek().cards, ctx.me().as_deref()).map_err(Missed::from)
 		}
-		e.to_string()
+		None => ctx.hits.read().clone().ok_or("no workspace is open")?,
+	};
+	hits.map_err(|missed| match missed {
+		Missed::Unbodied => {
+			ctx.want_bodies(); // the logic runs again on the board read with them
+			"read without bodies: read again with them".to_string()
+		}
+		Missed::Why(why) => why,
 	})
 }
 

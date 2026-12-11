@@ -16,7 +16,7 @@ const away = (page: Page) => page.locator(".fixed.inset-0.z-40").click({ positio
 const editor = (page: Page) => page.getByRole("group", { name: "Edit the scope", exact: true });
 /** What the open "Start from" offers. */
 const startable = (page: Page) => page.getByPlaceholder("scope…").locator("xpath=ancestor::div[2]");
-const search = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search", exact: true });
 const sort = (page: Page) => page.getByRole("group", { name: "Sort", exact: true }).locator("[draggable=true]");
 const named = (page: Page) => page.getByRole("button", { name: "Workspace menu" });
 const tiles = (page: Page) => page.locator(".tl-tile");

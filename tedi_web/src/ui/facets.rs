@@ -31,15 +31,18 @@ impl Ctx {
 
 /// A chip per facet.
 #[component]
-pub(super) fn FacetBar(lens: Lens, wrap: bool, children: Element) -> Element {
-	let mut facets: Vec<Facet> = Facet::iter().filter(|f| !matches!(f, Facet::Created | Facet::Updated | Facet::Closed)).collect(); // a day is typed: `updated:>@today-1w`
+pub(super) fn FacetBar(search: Query, wrap: bool, children: Element) -> Element {
+	let mut facets: Vec<(Facet, Vec<String>)> = Facet::iter()
+		.filter(|f| !matches!(f, Facet::Created | Facet::Updated | Facet::Closed)) // a day is typed: `updated:>@today-1w`
+		.map(|f| (f, search.picked(f)))
+		.collect();
 	if !wrap {
-		facets.sort_by_key(|f| lens.search.picked(*f).is_empty()); // stable: those it narrows on in sight
+		facets.sort_by_key(|(_, picked)| picked.is_empty()); // stable: those it narrows on in sight
 	}
 	rsx! {
 		div { class: if wrap { "flex min-w-0 flex-1 flex-wrap items-center gap-1" } else { "flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]" },
-			for facet in facets {
-				FacetChip { key: "{facet}", facet, lens: lens.clone() }
+			for (facet , picked) in facets {
+				FacetChip { key: "{facet}", facet, picked }
 			}
 			{children}
 		}
@@ -48,12 +51,10 @@ pub(super) fn FacetBar(lens: Lens, wrap: bool, children: Element) -> Element {
 
 /// `state triage, selected ▾ ×`: active, its values print inline and × drops the clause.
 #[component]
-fn FacetChip(facet: Facet, lens: Lens) -> Element {
+fn FacetChip(facet: Facet, picked: Vec<String>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut open = use_signal(|| false);
-	let picked: Vec<String> = lens
-		.search
-		.picked(facet)
+	let picked: Vec<String> = picked
 		.into_iter()
 		.map(|v| match (facet, v.strip_prefix('-')) {
 			(Facet::State, out) => {
@@ -92,7 +93,7 @@ fn FacetChip(facet: Facet, lens: Lens) -> Element {
 				}
 			}
 			PopoverContent { align: "start", class: "w-[260px] rounded-[var(--radius)] border border-border bg-popover p-1 text-ink",
-				FacetMenu { facet, lens }
+				FacetMenu { facet }
 			}
 		}
 	}
@@ -100,8 +101,11 @@ fn FacetChip(facet: Facet, lens: Lens) -> Element {
 
 /// Every value the rest of the lens leaves, with its count. Computed only while open.
 #[component]
-fn FacetMenu(facet: Facet, lens: Lens) -> Element {
+fn FacetMenu(facet: Facet) -> Element {
 	let ctx = use_context::<Ctx>();
+	let Some(lens) = ctx.lens.read().clone() else {
+		return rsx! {};
+	};
 	let mut needle = use_signal(String::new);
 	let board = ctx.board.read();
 	let cards = &board.cards;

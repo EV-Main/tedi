@@ -109,7 +109,7 @@ test("the search is in the address: a search typed is one step Back, as is a fac
   await page.goto("/");
   await expect.poll(() => at(page)).toMatch(/ws=/);
   const before = await at(page);
-  const search = page.getByRole("textbox", { name: "Search", exact: true });
+  const search = page.getByRole("combobox", { name: "Search", exact: true });
   const was = await search.inputValue();
   await search.press("End");
   await search.pressSequentially(`${was ? " " : ""}alerting`);

@@ -3,7 +3,7 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 test.skip(({ viewport }) => viewport!.width < 768, "the shelves are behind a sheet");
 
 const named = (page: Page) => page.getByRole("button", { name: "Workspace menu" });
-const search = (page: Page) => page.getByRole("textbox", { name: "Search", exact: true });
+const search = (page: Page) => page.getByRole("combobox", { name: "Search", exact: true });
 const library = async (page: Page) => (await page.request.get("/api/library")).json();
 const sharing = (page: Page) => page.getByRole("button", { name: "Share", exact: true });
 /** Another viewer, who never opened the board: a seeded one holds the ids of the owner's copy. */
