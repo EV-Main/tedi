@@ -49,11 +49,12 @@ pub(super) async fn pull(home: &Home) -> Result<()> {
 		}
 	}
 	let pulled: BTreeSet<String> = listed.iter().map(|h| h.repo.to_string()).collect();
-	let mut told = TOLD.lock().expect("poisoned only by a panic");
-	for repo in reach.difference(&pulled).filter(|r| told.insert((*r).clone())) {
-		tracing::warn!("{repo} is the profile's, and this instance's GitHub doesn't reach it: none of its cards are here");
+	{
+		let mut told = TOLD.lock().expect("poisoned only by a panic");
+		for repo in reach.difference(&pulled).filter(|r| told.insert((*r).clone())) {
+			tracing::warn!("{repo} is the profile's, and this instance's GitHub doesn't reach it: none of its cards are here");
+		}
 	}
-	drop(told);
 	tedi_task_operations::pull::pull_listed(&listed, &Workflows::default(), jiff::Timestamp::now()).await
 }
 
