@@ -211,7 +211,8 @@ fn comments_are_added_changed_and_deleted_by_their_author() {
 		assert_eq!(status, 200, "{body}");
 		serde_json::from_str(&body).unwrap()
 	};
-	assert_eq!(thread()["author"], "mock_user");
+	let card = board(port)["cards"].as_array().unwrap().iter().find(|c| c["link"] == ISSUE).unwrap().clone();
+	assert_eq!(card["author"], "mock_user");
 
 	assert_eq!(comment(json!({ "Add": { "body": "first" } })), "Landed");
 	assert!(comment(json!({ "Add": { "body": "  " } }))["Rejected"].is_string());

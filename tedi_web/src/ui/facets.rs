@@ -32,7 +32,7 @@ impl Ctx {
 /// A chip per facet.
 #[component]
 pub(super) fn FacetBar(lens: Lens, wrap: bool, children: Element) -> Element {
-	let mut facets: Vec<Facet> = Facet::iter().collect();
+	let mut facets: Vec<Facet> = Facet::iter().filter(|f| !matches!(f, Facet::Created | Facet::Updated | Facet::Closed)).collect(); // a day is typed: `updated:>@today-1w`
 	if !wrap {
 		facets.sort_by_key(|f| lens.search.picked(*f).is_empty()); // stable: those it narrows on in sight
 	}

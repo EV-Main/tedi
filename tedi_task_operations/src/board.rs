@@ -9,7 +9,7 @@ use std::{
 use color_eyre::eyre::{Result, bail, eyre};
 pub use tedi_core::board::*;
 use tedi_core::{
-	IssueContents, IssueIdentity, MAX_INDEX_DEPTH, NodeLink, PrState, PullRequest, Sprint,
+	IssueContents, IssueIdentity, MAX_INDEX_DEPTH, NodeLink, OwnedEvent, OwnedTag, OwnedTagEnd, PrState, PullRequest, Sprint,
 	conflict::{Clash, CommentEdit, Conflict, Field},
 	workflow::{State, Trees},
 };
@@ -125,12 +125,11 @@ pub async fn set_milestone(link: &Reached<IssueLink>, repo: &Reached<RepoInfo>, 
 	Ok(())
 }
 
-/// What is said on `link`, as stored: its author, then its comments, oldest first.
+/// What is said on `link`, as stored: its comments, oldest first.
 pub async fn thread(link: &Reached<IssueLink>) -> Result<Thread> {
 	let issue = stored(link).await?;
 	let meta = issue.identity.as_linked().expect("stored github issues are linked");
 	Ok(Thread {
-		author: meta.user.clone(),
 		comments: issue
 			.contents
 			.comments
@@ -649,6 +648,8 @@ pub(crate) fn card(issue: &Issue, parent: Option<IssueLink>, conflicted: bool, s
 		title: issue.contents.title.clone(),
 		labels: issue.contents.labels.clone(),
 		assignees: issue.contents.assignees.clone(),
+		author: meta.user.clone(),
+		mentions: mentions(issue.contents.comments.iter().flat_map(|c| c.body.iter())),
 		state: issue.contents.state.clone(),
 		closed_at: meta.timestamps.state.filter(|_| issue.contents.state.is_closed()),
 		updated: {
@@ -689,8 +690,10 @@ pub(crate) fn pr_card(repo: crate::RepoInfo, pr: PullRequest, states: &States, t
 		closed_at: pr.closed_at,
 		updated: Some(pr.updated_at),
 		created: pr.created_at,
+		mentions: mentions(tedi_core::Events::parse(&pr.body).iter()),
 		labels: pr.labels,
 		assignees: pr.assignees,
+		author: Some(pr.author),
 		rank: None,
 		importance: scheme.importance,
 		hours: scheme.hours,
@@ -703,12 +706,45 @@ pub(crate) fn pr_card(repo: crate::RepoInfo, pr: PullRequest, states: &States, t
 		conflicted: false,
 		pr: Some(Pr {
 			state: pr.state,
-			author: pr.author,
 			closes: pr.closes,
 			requested: pr.requested,
 			reviews: pr.reviews,
 		}),
 	})
+}
+
+/// The logins `@`-mentioned in `events` outside code, each once; `@org/team` names no login.
+fn mentions<'a>(events: impl IntoIterator<Item = &'a OwnedEvent>) -> Vec<String> {
+	let (mut out, mut in_code) = (Vec::<String>::new(), false);
+	for event in events {
+		let text = match event {
+			OwnedEvent::Start(OwnedTag::CodeBlock(_)) => {
+				in_code = true;
+				continue;
+			}
+			OwnedEvent::End(OwnedTagEnd::CodeBlock) => {
+				in_code = false;
+				continue;
+			}
+			OwnedEvent::Text(text) if !in_code => text,
+			_ => continue,
+		};
+		for (at, _) in text.match_indices('@') {
+			if text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || "_-/.@`".contains(c)) {
+				continue; // an address, a path, or no mention at all
+			}
+			let rest = &text[at + 1..];
+			let login = &rest[..rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(rest.len())];
+			let login = login.trim_end_matches('-');
+			if login.is_empty() || login.starts_with('-') || login.len() > 39 || rest[login.len()..].starts_with('/') {
+				continue;
+			}
+			if !out.iter().any(|seen| seen.eq_ignore_ascii_case(login)) {
+				out.push(login.to_string());
+			}
+		}
+	}
+	out
 }
 
 /// Where issue `number` of `states`' project sits in each workflow: as held, else the intake, if it has one.
@@ -743,4 +779,15 @@ fn root(link: &IssueLink) -> Result<IssueLink> {
 pub(crate) fn stored_index(link: &IssueLink) -> Result<IssueIndex> {
 	let path = Local::find_by_number(link.project(), link.number(), FsReader).ok_or_else(|| eyre!("{link} is not stored here: pull it first"))?;
 	Local::extract_index_from_path(&path)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn mentions_are_logins_outside_code() {
+		let body = "@ann and @Bob-1, again @ann and @bob-1.\nmail a@b.c, path x/@y, team @org/team, `@code`, @-no @\n\n```\n@fenced\n```\n(@cat)";
+		assert_eq!(mentions(tedi_core::Events::parse(body).iter()), ["ann", "Bob-1", "cat"]);
+	}
 }

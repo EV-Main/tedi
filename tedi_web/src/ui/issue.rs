@@ -363,13 +363,15 @@ fn Sidebar(card: Card) -> Element {
 	};
 	rsx! {
 		if let Some(pr) = card.pr.clone() {
-			Section { head: rsx! { "author" }, Person { login: pr.author.clone() } }
+			if let Some(author) = card.author.clone() {
+				Section { head: rsx! { "author" }, Person { login: author } }
+			}
 			Section {
 				head: rsx! {
 					Chooser {
 						label: "reviewers",
 						title: "Request reviews",
-						choices: faces(&pr.requested).into_iter().filter(|c| c.value != pr.author).collect::<Vec<_>>(),
+						choices: faces(&pr.requested).into_iter().filter(|c| Some(&c.value) != card.author.as_ref()).collect::<Vec<_>>(),
 						picked: pr.requested.clone(),
 						onpick: {
 							let link = link.clone();
@@ -1013,12 +1015,8 @@ fn Conversation(card: Card) -> Element {
 		}
 	};
 	let read = thread.read();
-	let author = match &*read {
-		Some(Ok(t)) => t.author.clone(),
-		_ => None,
-	};
 	rsx! {
-		Editable { link: link.clone(), author, opened: card.created, current: card.body.clone(),
+		Editable { link: link.clone(), author: card.author.clone(), opened: card.created, current: card.body.clone(),
 			if body.is_empty() { None_ { "No description" } } else { Markdown { text: body.clone(), ontick: tick } }
 		}
 		if !children.is_empty() {

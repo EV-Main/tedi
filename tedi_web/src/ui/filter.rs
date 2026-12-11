@@ -326,7 +326,7 @@ fn Search(search: Query, scope: Slice) -> Element {
 				class: "min-w-0 flex-1 bg-transparent text-mono text-ink outline-none placeholder:text-ink-faint",
 				aria_label: "Search",
 				value: typed(),
-				placeholder: "repo:, state:, assignee:, t:, i:>=5, label: or words in titles and bodies",
+				placeholder: "repo:, state:, assignee:, author:, mentions:, t:, i:>=5, updated:>@today-1w, OR, ( ) or words in titles and bodies",
 				spellcheck: "false",
 				oninput: move |e: FormEvent| {
 					typed.set(e.value());

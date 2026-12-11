@@ -41,6 +41,31 @@ name = "importance"
 group_by = "importance"
 shown = ["repo", "number", "assignees", "hours", "type", "labels", "blockers", "prs", "updated"]
 
+[board.filters.Issues]
+scope = ""
+search = "is:issue is:open"
+sort = "updated"
+
+[board.filters."Assigned to me"]
+scope = ""
+search = "is:issue is:open assignee:@me"
+sort = "updated"
+
+[board.filters."Created by me"]
+scope = ""
+search = "is:issue is:open author:@me"
+sort = "updated"
+
+[board.filters.Mentioned]
+scope = ""
+search = "is:issue is:open mentions:@me"
+sort = "updated"
+
+[board.filters."Recent activity"]
+scope = ""
+search = "is:issue updated:>@today-1w"
+sort = "updated"
+
 [board.filters.urgent]
 scope = ""
 search = "is:open"

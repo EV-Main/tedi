@@ -195,10 +195,9 @@ fn an_issue_is_created_with_its_viewers_own_grant_in_a_repo_the_board_holds_noth
 		"https://github.com/alice/fresh/issues/1"
 	);
 	until("it shows on her board", || board(port, "alice").contains("Fresh"));
-	assert_eq!(
-		post(port, "alice", "/api/thread", json!({ "link": "https://github.com/alice/fresh/issues/1" }))["author"],
-		"alice"
-	);
+	let parts: Vec<serde_json::Value> = board(port, "alice").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+	let mut cards = parts.iter().filter_map(|p| p["Read"]["cards"].as_array()).flatten();
+	assert_eq!(cards.find(|c| c["link"] == "https://github.com/alice/fresh/issues/1").unwrap()["author"], "alice");
 
 	for (user, repo, why) in [
 		(Some("alice"), "x/y", "doesn't reach x"),

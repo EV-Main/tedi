@@ -27,6 +27,10 @@ pub struct Card {
 	pub title: String,
 	pub labels: Vec<String>,
 	pub assignees: Vec<String>,
+	/// `None`: unknown.
+	pub author: Option<String>,
+	/// Logins its body and comments `@`-mention outside code, each once.
+	pub mentions: Vec<String>,
 	pub state: Status,
 	/// When it closed; `None` while open, or when GitHub kept no such event.
 	pub closed_at: Option<jiff::Timestamp>,
@@ -108,7 +112,6 @@ impl Card {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Pr {
 	pub state: PrState,
-	pub author: String,
 	pub closes: Vec<IssueLink>,
 	pub requested: Vec<String>,
 	pub reviews: BTreeMap<String, Review>,
@@ -117,8 +120,6 @@ pub struct Pr {
 /// What is said on an issue.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Thread {
-	/// `None`: unknown.
-	pub author: Option<String>,
 	pub comments: Vec<Said>,
 }
 
@@ -332,6 +333,16 @@ pub enum QueryError {
 	Is(String),
 	#[error("{0}: takes a value")]
 	Empty(Facet),
+	#[error("{0}: takes a day (2026-01-31, @today, @today-1w: d w m y, up to 999), a bound of one (>=…), a range (…..…, * open) or none, got {1:?}")]
+	Date(Facet, String),
+	#[error("unbalanced parentheses")]
+	Unbalanced,
+	#[error("{0} joins clauses on both sides")]
+	Dangling(&'static str),
+	#[error("() groups nothing")]
+	Hollow,
+	#[error("free text ({0:?}) stands outside parentheses and OR")]
+	Grouped(String),
 	#[error("only clauses (repo:, is:, t:, …) narrow here, and {0:?} is free text")]
 	Text(String),
 	#[error(transparent)]
@@ -340,21 +351,24 @@ pub enum QueryError {
 	Search(#[from] tedi_utils::search::SearchError),
 }
 
-/// `repo:EV-Service-Arb/*,EV-Main/tilers assignee:@me state:kanban/triage,kanban/selected -t:chore i:>=5,none h:<=8 is:blocked label:x free text`.
-/// Clauses AND, the values of one OR, a `-` clause holds none of them; `none` is a value unset.
-/// What isn't a clause is free text, ranked by `tedi_utils::search`.
+/// `repo:EV-Service-Arb/*,EV-Main/tilers assignee:@me state:kanban/triage,kanban/selected -t:chore i:>=5,none h:<=8 is:blocked label:x free text`,
+/// `(author:@me OR mentions:@me) updated:>@today-1w -(t:chore h:<=1)`.
+/// Clauses AND (`AND` says so too), `OR` binds looser, `( )` groups, `-` holds none of what it prefixes; the values of
+/// one clause OR; `none` is a value unset. What isn't a clause is free text, ranked by `tedi_utils::search`: never in a
+/// group or beside `OR`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Query {
-	clauses: Vec<Clause>,
+	/// ANDed: a facet reads and rewrites the clauses among them.
+	all: Vec<Expr>,
 	text: String,
 }
 impl Query {
 	/// Indices into `cards` of those `within` leaves in that match, best first: by free text when there is any, else by rank.
 	pub fn run(&self, within: &Within, cards: &[Card], me: Option<&str>) -> Result<Vec<usize>, QueryError> {
-		let open = open(cards);
+		let asking = Asking::new(cards, me);
 		let passing: Vec<usize> = (0..cards.len())
-			.filter(|&i| within.holds(&cards[i], me, &open) && self.clauses.iter().all(|c| c.holds(&cards[i], me, &open)))
+			.filter(|&i| within.holds(&cards[i], &asking) && self.all.iter().all(|e| e.holds(&cards[i], &asking)))
 			.collect();
 		if self.text.is_empty() {
 			let mut sorted = passing;
@@ -382,15 +396,23 @@ impl Query {
 	/// sense; picked already, it is dropped instead.
 	pub fn toggle(&mut self, facet: Facet, value: &str, exclude: bool) -> Result<(), QueryError> {
 		let value = Filter::parse(facet, value)?;
-		let was = self.clauses.iter().any(|c| c.facet() == facet && c.negated == exclude && c.any.contains(&value));
-		for clause in self.clauses.iter_mut().filter(|c| c.facet() == facet) {
-			clause.any.retain(|v| *v != value);
+		let was = self.clauses().any(|c| c.facet() == facet && c.negated == exclude && c.any.contains(&value));
+		for e in &mut self.all {
+			if let Expr::Clause(clause) = e
+				&& clause.facet() == facet
+			{
+				clause.any.retain(|v| *v != value);
+			}
 		}
-		self.clauses.retain(|c| !c.any.is_empty());
+		self.all.retain(|e| !matches!(e, Expr::Clause(c) if c.any.is_empty()));
 		if !was {
-			match self.clauses.iter_mut().find(|c| c.facet() == facet && c.negated == exclude) {
+			let same = self.all.iter_mut().find_map(|e| match e {
+				Expr::Clause(c) if c.facet() == facet && c.negated == exclude => Some(c),
+				_ => None,
+			});
+			match same {
 				Some(clause) => clause.any.push(value),
-				None => self.clauses.push(Clause { negated: exclude, any: vec![value] }),
+				None => self.all.push(Expr::Clause(Clause { negated: exclude, any: vec![value] })),
 			}
 		}
 		Ok(())
@@ -399,7 +421,7 @@ impl Query {
 	/// Whether what it shows is read from `source`: what may match, and every open issue when one does, as they rank and block each other.
 	pub fn needs(&self, source: &Source) -> bool {
 		let holds = |holds: Holds| {
-			self.clauses.iter().filter(|c| c.facet() == Facet::Is).all(|c| match c.negated {
+			self.clauses().filter(|c| c.facet() == Facet::Is).all(|c| match c.negated {
 				false => c.any.iter().any(|v| match (v, holds) {
 					(Filter::Is(Is::Pr), _) => holds == Holds::PullRequests,
 					(Filter::Is(Is::Issue), _) => holds != Holds::PullRequests,
@@ -419,12 +441,17 @@ impl Query {
 	}
 
 	pub fn narrow(&mut self, within: &Terms) {
-		self.clauses.extend(within.clauses.iter().cloned());
+		self.all.extend(within.all.iter().cloned());
+	}
+
+	/// Those it ANDs at the top: what a group holds is no facet's.
+	fn clauses(&self) -> impl Iterator<Item = &Clause> {
+		self.all.iter().filter_map(|e| if let Expr::Clause(c) = e { Some(c) } else { None })
 	}
 
 	/// Whether its `repo:` clauses leave `repo` in.
 	fn covers(&self, repo: RepoInfo) -> bool {
-		self.clauses.iter().filter(|c| c.facet() == Facet::Repo).all(|c| {
+		self.clauses().filter(|c| c.facet() == Facet::Repo).all(|c| {
 			c.any.iter().any(|v| match v {
 				Filter::Repo(pattern) => names(pattern, repo),
 				other => unreachable!("{other} in a repo clause"),
@@ -434,15 +461,14 @@ impl Query {
 
 	/// The values its `facet` clauses name, as they parse back, those ruled out `-`-prefixed.
 	pub fn picked(&self, facet: Facet) -> Vec<String> {
-		self.clauses
-			.iter()
+		self.clauses()
 			.filter(|c| c.facet() == facet)
 			.flat_map(|c| c.any.iter().map(move |v| format!("{}{v}", if c.negated { "-" } else { "" })))
 			.collect()
 	}
 
 	pub fn clear(&mut self, facet: Facet) {
-		self.clauses.retain(|c| c.facet() != facet);
+		self.all.retain(|e| !matches!(e, Expr::Clause(c) if c.facet() == facet));
 	}
 
 	/// Every value of `facet` the query's hits `within` take, with the facet's own clauses lifted (never
@@ -451,29 +477,28 @@ impl Query {
 		let mut rest = self.clone();
 		rest.clear(facet);
 		let hits = rest.run(within, cards, me)?;
-		let open = open(cards);
+		let asking = Asking::new(cards, me);
 		let mut counted: Vec<(Filter, usize)> = Vec::new();
 		for &i in &hits {
-			for value in takes(&cards[i], facet, &open) {
-				debug_assert!(value.holds(&cards[i], me, &open), "{value} is offered for {}, so picking it keeps it", cards[i].link);
+			for value in takes(&cards[i], facet, &asking) {
+				debug_assert!(value.holds(&cards[i], &asking), "{value} is offered for {}, so picking it keeps it", cards[i].link);
 				match counted.iter_mut().find(|(v, _)| *v == value) {
 					Some((_, n)) => *n += 1,
 					None => counted.push((value, 1)),
 				}
 			}
 		}
-		if facet == Facet::Assignee
-			&& let Some(me) = me
-		{
-			let mine = hits.iter().filter(|&&i| cards[i].assignees.iter().any(|a| a == me)).count();
+		if matches!(facet, Facet::Assignee | Facet::Author | Facet::Mentions) && me.is_some() {
+			let me = Filter::parse(facet, "@me").expect("a person facet reads @me");
+			let mine = hits.iter().filter(|&&i| me.holds(&cards[i], &asking)).count();
 			if mine > 0 {
-				counted.push((Filter::Assignee(Some(Person::Me)), mine)); // beside their login: a query naming it reads the same to whoever opens it
+				counted.push((me, mine)); // beside their login: a query naming it reads the same to whoever opens it
 			}
 		}
-		let own: Vec<&Clause> = self.clauses.iter().filter(|c| c.facet() == facet).collect();
+		let own: Vec<&Clause> = self.clauses().filter(|c| c.facet() == facet).collect();
 		for value in own.iter().flat_map(|c| &c.any) {
 			if !counted.iter().any(|(v, _)| v == value) {
-				counted.push((value.clone(), hits.iter().filter(|&&i| value.holds(&cards[i], me, &open)).count()));
+				counted.push((value.clone(), hits.iter().filter(|&&i| value.holds(&cards[i], &asking)).count()));
 			}
 		}
 		counted.sort_by(|(a, an), (b, bn)| bn.cmp(an).then_with(|| a.cmp(b)));
@@ -767,7 +792,7 @@ impl Scope {
 		collect(self, &mut repos);
 		let mut filter = Terms::default();
 		if !repos.is_empty() {
-			filter.0.clauses.push(Clause::of_repos(repos.into_iter().map(str::to_string)));
+			filter.0.all.push(Expr::Clause(Clause::of_repos(repos.into_iter().map(str::to_string))));
 		}
 		filter.0.narrow(&self.terms);
 		filter
@@ -781,7 +806,11 @@ impl Scope {
 /// Its first `repo:` clause as repos, what else it narrows by as terms.
 impl From<Terms> for Scope {
 	fn from(Terms(mut query): Terms) -> Self {
-		let repos = query.clauses.iter().position(|c| c.facet() == Facet::Repo && !c.negated).map(|at| query.clauses.remove(at));
+		let at = query.all.iter().position(|e| matches!(e, Expr::Clause(c) if c.facet() == Facet::Repo && !c.negated));
+		let repos = at.map(|at| match query.all.remove(at) {
+			Expr::Clause(c) => c,
+			other => unreachable!("{other} found as a clause"),
+		});
 		Scope {
 			repos: repos.map_or_else(Vec::new, |c| c.any.iter().map(ToString::to_string).collect()), // it narrows by no repo
 			terms: Terms(query),
@@ -817,7 +846,7 @@ impl Slice {
 		};
 		let (left, of) = match self {
 			Slice::Terms(terms) => {
-				let of = terms.clauses.iter().filter(|c| c.facet() == Facet::Repo && !c.negated).map(|c| {
+				let of = terms.clauses().filter(|c| c.facet() == Facet::Repo && !c.negated).map(|c| {
 					let of = c.any.iter().map(|v| match v.to_string().split_once('/').map(|(owner, _)| owner.parse()) {
 						Some(Ok(org)) => above(&Point::Org(org)),
 						Some(Err(_)) | None => HashSet::new(), // a bare name is of any org
@@ -851,8 +880,8 @@ impl Slice {
 			Slice::Point(Point::Milestone(link)) => within.offers(link),
 			Slice::Point(Point::Issue(link)) => board.cards.iter().any(|c| c.link == *link),
 			Slice::Point(Point::Org(_) | Point::Repo(_)) => {
-				let none = HashSet::new(); // repos alone narrow here
-				board.cards.iter().any(|c| within.holds(c, None, &none)) || board.targets.iter().any(|t| within.offers(&t.link))
+				let asking = Asking::new(&[], None); // repos alone narrow here
+				board.cards.iter().any(|c| within.holds(c, &asking)) || board.targets.iter().any(|t| within.offers(&t.link))
 			}
 		};
 		for target in board.targets.iter().filter(|t| t.sprint() == Some(Sprint::Bottlenecks)) {
@@ -879,7 +908,7 @@ impl Slice {
 			},
 		};
 		Terms(Query {
-			clauses: vec![clause],
+			all: vec![Expr::Clause(clause)],
 			..Query::default()
 		})
 	}
@@ -934,12 +963,12 @@ impl Within {
 		Self { dropped, ..self }
 	}
 
-	fn holds(&self, card: &Card, me: Option<&str>, open: &HashSet<&IssueLink>) -> bool {
+	fn holds(&self, card: &Card, asking: &Asking) -> bool {
 		if self.dropped.contains(&card.link) {
 			return false;
 		}
 		match &self.left {
-			Left::Terms(terms) => terms.clauses.iter().all(|c| c.holds(card, me, open)),
+			Left::Terms(terms) => terms.all.iter().all(|e| e.holds(card, asking)),
 			Left::Nodes { issues, .. } => issues.contains(&card.link),
 		}
 	}
@@ -1088,7 +1117,7 @@ impl Default for Left {
 }
 
 fn unset(terms: &Terms) -> bool {
-	terms.clauses.is_empty()
+	terms.all.is_empty()
 }
 
 /// `own` in its order, each card right below whichever of `own` and `lifted` block it, through others too;
@@ -1145,8 +1174,47 @@ impl Clause {
 		Facet::from(&self.any[0])
 	}
 
-	fn holds(&self, card: &Card, me: Option<&str>, open: &HashSet<&IssueLink>) -> bool {
-		self.any.iter().any(|v| v.holds(card, me, open)) != self.negated
+	fn holds(&self, card: &Card, asking: &Asking) -> bool {
+		self.any.iter().any(|v| v.holds(card, asking)) != self.negated
+	}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Expr {
+	Clause(Clause),
+	/// Of branches, each ANDed.
+	Any(Vec<Vec<Expr>>),
+	/// ANDed.
+	Not(Vec<Expr>),
+}
+impl Expr {
+	fn holds(&self, card: &Card, asking: &Asking) -> bool {
+		match self {
+			Expr::Clause(c) => c.holds(card, asking),
+			Expr::Any(branches) => branches.iter().any(|b| b.iter().all(|e| e.holds(card, asking))),
+			Expr::Not(all) => !all.iter().all(|e| e.holds(card, asking)),
+		}
+	}
+}
+
+/// Who asks, and when, of cards of which `open` are.
+struct Asking<'a> {
+	me: Option<&'a str>,
+	open: HashSet<&'a IssueLink>,
+	now: jiff::ZonedDateTime,
+}
+impl<'a> Asking<'a> {
+	fn new(cards: &'a [Card], me: Option<&'a str>) -> Self {
+		Self {
+			me,
+			open: open(cards),
+			now: jiff::ZonedDateTime::now(),
+		}
+	}
+
+	/// The day it is at `at` where they ask.
+	fn day(&self, at: Option<jiff::Timestamp>) -> Option<jiff::civil::Date> {
+		at.map(|t| t.to_zoned_datetime(self.now.time_zone().clone()).date())
 	}
 }
 
@@ -1158,6 +1226,10 @@ enum Filter {
 	Repo(String),
 	/// None: unassigned.
 	Assignee(Option<Person>),
+	/// None: unknown.
+	Author(Option<Person>),
+	/// None: mentioning nobody.
+	Mentions(Option<Person>),
 	/// A bucket of a workflow, holding its sub-buckets.
 	State {
 		workflow: String,
@@ -1171,6 +1243,10 @@ enum Filter {
 	Hours(Option<(Cmp, u16)>),
 	Label(String),
 	Is(Is),
+	Created(Option<Dated>),
+	Updated(Option<Dated>),
+	/// None: open, or closed on no date kept.
+	Closed(Option<Dated>),
 }
 impl Filter {
 	fn parse(facet: Facet, v: &str) -> Result<Self, QueryError> {
@@ -1178,6 +1254,19 @@ impl Filter {
 		Ok(match facet {
 			Facet::Repo => Filter::Repo(v.to_string()),
 			Facet::Assignee => Filter::Assignee((!none).then(|| v.into())),
+			Facet::Author => Filter::Author((!none).then(|| v.into())),
+			Facet::Mentions => Filter::Mentions((!none).then(|| v.into())),
+			Facet::Created | Facet::Updated | Facet::Closed => {
+				let dated = match none {
+					true => None,
+					false => Some(v.parse().map_err(|()| QueryError::Date(facet, v.into()))?),
+				};
+				match facet {
+					Facet::Created => Filter::Created(dated),
+					Facet::Updated => Filter::Updated(dated),
+					_ => Filter::Closed(dated),
+				}
+			}
 			Facet::State => match v.split_once('/') {
 				Some((workflow, under)) if !workflow.is_empty() && !under.split('/').any(str::is_empty) => Filter::State {
 					workflow: workflow.into(),
@@ -1202,14 +1291,20 @@ impl Filter {
 		})
 	}
 
-	fn holds(&self, card: &Card, me: Option<&str>, open: &HashSet<&IssueLink>) -> bool {
+	fn holds(&self, card: &Card, asking: &Asking) -> bool {
+		let dated = |d: &Dated, at: Option<jiff::Timestamp>| asking.day(at).is_some_and(|day| d.holds(day, asking.now.date()));
 		match self {
 			Filter::Repo(pattern) => names(pattern, card.link.project()),
-			Filter::Assignee(Some(Person::Me)) => me.is_some_and(|me| card.assignees.iter().any(|a| a == me)),
+			Filter::Assignee(Some(Person::Me)) => asking.me.is_some_and(|me| card.assignees.iter().any(|a| a == me)),
+			Filter::Author(Some(Person::Me)) => asking.me.is_some() && card.author.as_deref() == asking.me,
+			Filter::Mentions(Some(Person::Me)) => asking.me.is_some_and(|me| card.mentions.iter().any(|m| m == me)),
+			Filter::Created(Some(d)) => dated(d, card.created),
+			Filter::Updated(Some(d)) => dated(d, card.updated),
+			Filter::Closed(Some(d)) => dated(d, card.closed_at),
 			Filter::Importance(Some((cmp, n))) => card.importance.is_some_and(|i| cmp.holds(i, *n)),
 			Filter::Hours(Some((cmp, n))) => card.hours.is_some_and(|h| cmp.holds(h, *n)),
 			Filter::State { workflow, under } => card.states.get(workflow).is_some_and(|s| s.is_under(under)),
-			exact => takes(card, exact.into(), open).contains(exact),
+			exact => takes(card, exact.into(), asking).contains(exact),
 		}
 	}
 }
@@ -1257,37 +1352,239 @@ impl Cmp {
 	}
 }
 
+/// A day a date clause takes: `2026-01-31`, `>=@today-1w`, `2026-01-01..@today`, `*..2026-02-01`.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Dated {
+	At(Cmp, Day),
+	/// Inclusive; `None`: open.
+	Between(Option<Day>, Option<Day>),
+}
+impl Dated {
+	fn holds(self, day: jiff::civil::Date, today: jiff::civil::Date) -> bool {
+		match self {
+			Dated::At(cmp, at) => cmp.holds(day, at.on(today)),
+			Dated::Between(from, to) => from.is_none_or(|from| day >= from.on(today)) && to.is_none_or(|to| day <= to.on(today)),
+		}
+	}
+}
+impl FromStr for Dated {
+	type Err = ();
+
+	fn from_str(v: &str) -> Result<Self, ()> {
+		if let Some((from, to)) = v.split_once("..") {
+			let end = |s: &str| if s == "*" { Ok(None) } else { s.parse().map(Some) };
+			return match (end(from)?, end(to)?) {
+				(None, None) => Err(()),
+				(from, to) => Ok(Dated::Between(from, to)),
+			};
+		}
+		let (cmp, day) = Cmp::split(v);
+		Ok(Dated::At(cmp, day.parse()?))
+	}
+}
+impl std::fmt::Display for Dated {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let end = |d: Option<Day>| d.map_or_else(|| "*".to_string(), |d| d.to_string());
+		match self {
+			Dated::At(cmp, day) => write!(f, "{cmp}{day}"),
+			Dated::Between(from, to) => write!(f, "{}..{}", end(*from), end(*to)),
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Day {
+	On(jiff::civil::Date),
+	/// `@today`, shifted by so many units.
+	Today(i16, Unit),
+}
+impl Day {
+	fn on(self, today: jiff::civil::Date) -> jiff::civil::Date {
+		let (n, unit) = match self {
+			Day::On(date) => return date,
+			Day::Today(n, unit) => (i64::from(n), unit),
+		};
+		let span = jiff::Span::new();
+		let shift = match unit {
+			Unit::D => span.days(n),
+			Unit::W => span.weeks(n),
+			Unit::M => span.months(n),
+			Unit::Y => span.years(n),
+		};
+		today.checked_add(shift).expect("999 units off today stay in the calendar")
+	}
+}
+impl FromStr for Day {
+	type Err = ();
+
+	fn from_str(s: &str) -> Result<Self, ()> {
+		let Some(shift) = s.strip_prefix("@today") else {
+			return s.parse().map(Day::On).map_err(drop);
+		};
+		let Some((at, _)) = shift.char_indices().last() else {
+			return Ok(Day::Today(0, Unit::D));
+		};
+		let (signed, unit) = shift.split_at(at);
+		let n: i16 = signed.parse().map_err(drop)?;
+		match signed.starts_with(['+', '-']) && n.unsigned_abs() <= 999 {
+			true if n == 0 => Ok(Day::Today(0, Unit::D)),
+			true => Ok(Day::Today(n, unit.parse().map_err(drop)?)),
+			false => Err(()),
+		}
+	}
+}
+impl std::fmt::Display for Day {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Day::On(date) => write!(f, "{date}"),
+			Day::Today(0, _) => f.write_str("@today"),
+			Day::Today(n, unit) => write!(f, "@today{n:+}{unit}"),
+		}
+	}
+}
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, strum::Display, strum::EnumString)]
+#[strum(serialize_all = "lowercase")]
+enum Unit {
+	D,
+	W,
+	M,
+	Y,
+}
+
 impl FromStr for Query {
 	type Err = QueryError;
 
 	fn from_str(s: &str) -> Result<Self, QueryError> {
-		let mut query = Query::default();
-		let mut text = Vec::new();
-		for token in s.split_whitespace() {
-			let (negated, clause) = match token.strip_prefix('-') {
-				Some(clause) if clause.contains(':') => (true, clause),
-				_ => (false, token),
-			};
-			let Some((key, value)) = clause.split_once(':') else {
-				text.push(token);
-				continue;
-			};
-			let any = match Facet::from_str(key) {
-				Ok(facet) => {
-					let any = items(value).iter().map(|v| Filter::parse(facet, v)).collect::<Result<Vec<_>, _>>()?;
-					if any.is_empty() {
-						return Err(QueryError::Empty(facet));
-					}
-					any
-				}
-				// `c:ci`, `ext:hack` and any other label read as typed
-				Err(_) => vec![Filter::Label(clause.to_string())],
-			};
-			query.clauses.push(Clause { negated, any });
+		let mut parser = Parser {
+			tokens: tokens(s).into_iter().peekable(),
+			text: Vec::new(),
+		};
+		let all = parser.any(0)?;
+		if parser.tokens.next().is_some() {
+			return Err(QueryError::Unbalanced); // a `)` closing nothing
 		}
-		query.text = text.join(" ");
-		Ok(query)
+		Ok(Query { all, text: parser.text.join(" ") })
 	}
+}
+
+#[derive(Debug, PartialEq)]
+enum Token<'a> {
+	Open { negated: bool },
+	Close,
+	Or,
+	And,
+	Word(&'a str),
+}
+
+/// `(` and `-(` open a group as a word starts, `)` closes one as it ends.
+fn tokens(s: &str) -> Vec<Token<'_>> {
+	let (mut out, mut depth) = (Vec::new(), 0usize);
+	for mut word in s.split_whitespace() {
+		loop {
+			let (negated, rest) = match (word.strip_prefix('('), word.strip_prefix("-(")) {
+				(Some(rest), _) => (false, rest),
+				(_, Some(rest)) => (true, rest),
+				(None, None) => break,
+			};
+			out.push(Token::Open { negated });
+			(depth, word) = (depth + 1, rest);
+		}
+		let mut closes = 0;
+		while closes < depth
+			&& let Some(rest) = word.strip_suffix(')')
+		{
+			(closes, word) = (closes + 1, rest);
+		}
+		depth -= closes;
+		match word {
+			"" => {}
+			"OR" => out.push(Token::Or),
+			"AND" => out.push(Token::And),
+			word => out.push(Token::Word(word)),
+		}
+		out.extend(std::iter::repeat_with(|| Token::Close).take(closes));
+	}
+	out
+}
+
+struct Parser<'a> {
+	tokens: std::iter::Peekable<std::vec::IntoIter<Token<'a>>>,
+	text: Vec<&'a str>,
+}
+impl<'a> Parser<'a> {
+	/// Branches joined by `OR`, as what ANDs into the level above.
+	fn any(&mut self, depth: usize) -> Result<Vec<Expr>, QueryError> {
+		let text = self.text.len();
+		let mut branches = vec![self.all(depth)?];
+		while self.tokens.next_if_eq(&Token::Or).is_some() {
+			branches.push(self.all(depth)?);
+		}
+		if branches.len() == 1 {
+			return Ok(branches.pop().expect("one branch"));
+		}
+		if self.text.len() > text {
+			return Err(QueryError::Grouped(self.text[text..].join(" ")));
+		}
+		if branches.iter().any(Vec::is_empty) {
+			return Err(QueryError::Dangling("OR"));
+		}
+		Ok(vec![Expr::Any(branches)])
+	}
+
+	fn all(&mut self, depth: usize) -> Result<Vec<Expr>, QueryError> {
+		let mut all = Vec::new();
+		while let Some(token) = self.tokens.next_if(|t| !matches!(t, Token::Close | Token::Or)) {
+			match token {
+				Token::And =>
+					if matches!(self.tokens.peek(), None | Some(Token::Close | Token::Or | Token::And)) {
+						return Err(QueryError::Dangling("AND"));
+					},
+				Token::Open { negated } => {
+					let inner = self.any(depth + 1)?;
+					if self.tokens.next() != Some(Token::Close) {
+						return Err(QueryError::Unbalanced);
+					}
+					if inner.is_empty() {
+						return Err(QueryError::Hollow);
+					}
+					match negated {
+						true => all.push(Expr::Not(inner)),
+						false => all.extend(inner),
+					}
+				}
+				Token::Word(word) => match clause(word)? {
+					Some(clause) => all.push(Expr::Clause(clause)),
+					None if depth > 0 => return Err(QueryError::Grouped(word.into())),
+					None => self.text.push(word),
+				},
+				Token::Close | Token::Or => unreachable!("left for the level above"),
+			}
+		}
+		Ok(all)
+	}
+}
+
+/// The clause `word` is; `None`: free text.
+fn clause(word: &str) -> Result<Option<Clause>, QueryError> {
+	let (negated, clause) = match word.strip_prefix('-') {
+		Some(clause) if clause.contains(':') => (true, clause),
+		_ => (false, word),
+	};
+	let Some((key, value)) = clause.split_once(':') else {
+		return Ok(None);
+	};
+	let any = match Facet::from_str(key) {
+		Ok(facet) => {
+			let any = items(value).iter().map(|v| Filter::parse(facet, v)).collect::<Result<Vec<_>, _>>()?;
+			if any.is_empty() {
+				return Err(QueryError::Empty(facet));
+			}
+			any
+		}
+		// `c:ci`, `ext:hack` and any other label read as typed
+		Err(_) => vec![Filter::Label(clause.to_string())],
+	};
+	Ok(Some(Clause { negated, any }))
 }
 
 impl TryFrom<String> for Query {
@@ -1318,11 +1615,27 @@ impl From<Terms> for String {
 /// Canonical: what parses back to the same query.
 impl std::fmt::Display for Query {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let mut parts: Vec<String> = self.clauses.iter().map(ToString::to_string).collect();
+		let mut parts: Vec<String> = match self.all.as_slice() {
+			[any @ Expr::Any(_)] if self.text.is_empty() => {
+				let any = any.to_string();
+				vec![any[1..any.len() - 1].to_string()] // alone, it needs no parentheses
+			}
+			all => all.iter().map(ToString::to_string).collect(),
+		};
 		if !self.text.is_empty() {
 			parts.push(self.text.clone());
 		}
 		f.write_str(&parts.join(" "))
+	}
+}
+impl std::fmt::Display for Expr {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let and = |all: &[Expr]| all.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+		match self {
+			Expr::Clause(c) => c.fmt(f),
+			Expr::Any(branches) => write!(f, "({})", branches.iter().map(|b| and(b)).collect::<Vec<_>>().join(" OR ")),
+			Expr::Not(all) => write!(f, "-({})", and(all)),
+		}
 	}
 }
 impl std::fmt::Display for Clause {
@@ -1335,8 +1648,17 @@ impl std::fmt::Display for Filter {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Filter::Repo(s) | Filter::Label(s) => f.write_str(s),
-			Filter::Assignee(Some(p)) => p.fmt(f),
-			Filter::Assignee(None) | Filter::Type(None) | Filter::Importance(None) | Filter::Hours(None) => f.write_str("none"),
+			Filter::Assignee(Some(p)) | Filter::Author(Some(p)) | Filter::Mentions(Some(p)) => p.fmt(f),
+			Filter::Created(Some(d)) | Filter::Updated(Some(d)) | Filter::Closed(Some(d)) => d.fmt(f),
+			Filter::Assignee(None)
+			| Filter::Author(None)
+			| Filter::Mentions(None)
+			| Filter::Type(None)
+			| Filter::Importance(None)
+			| Filter::Hours(None)
+			| Filter::Created(None)
+			| Filter::Updated(None)
+			| Filter::Closed(None) => f.write_str("none"),
 			Filter::State { workflow, under } => write!(f, "{workflow}/{}", under.join("/")),
 			Filter::Type(Some(k)) => f.write_str(&k.to_string()["t:".len()..]),
 			Filter::Importance(Some((cmp, n))) => write!(f, "{cmp}{n}"),
@@ -1347,11 +1669,18 @@ impl std::fmt::Display for Filter {
 }
 
 /// The values `card` takes on `facet`: what a tally counts it under, and what an exact value holds on.
-fn takes(card: &Card, facet: Facet, open: &HashSet<&IssueLink>) -> Vec<Filter> {
+fn takes(card: &Card, facet: Facet, asking: &Asking) -> Vec<Filter> {
+	let on = |at: Option<jiff::Timestamp>| asking.day(at).map(|day| Dated::At(Cmp::Eq, Day::On(day)));
 	match facet {
 		Facet::Repo => vec![Filter::Repo(card.link.project().to_string())],
 		Facet::Assignee if card.assignees.is_empty() => vec![Filter::Assignee(None)],
 		Facet::Assignee => card.assignees.iter().map(|a| Filter::Assignee(Some(Person::Login(a.clone())))).collect(),
+		Facet::Author => vec![Filter::Author(card.author.clone().map(Person::Login))],
+		Facet::Mentions if card.mentions.is_empty() => vec![Filter::Mentions(None)],
+		Facet::Mentions => card.mentions.iter().map(|m| Filter::Mentions(Some(Person::Login(m.clone())))).collect(),
+		Facet::Created => vec![Filter::Created(on(card.created))],
+		Facet::Updated => vec![Filter::Updated(on(card.updated))],
+		Facet::Closed => vec![Filter::Closed(on(card.closed_at))],
 		Facet::State => card
 			.states
 			.iter()
@@ -1367,7 +1696,7 @@ fn takes(card: &Card, facet: Facet, open: &HashSet<&IssueLink>) -> Vec<Filter> {
 		Facet::Is => [
 			(card.open(), Is::Open),
 			(!card.open(), Is::Closed),
-			(card.blocked_by.iter().any(|b| open.contains(b)), Is::Blocked),
+			(card.blocked_by.iter().any(|b| asking.open.contains(b)), Is::Blocked),
 			(card.conflicted, Is::Conflicted),
 			(card.pr.is_none(), Is::Issue),
 			(card.pr.is_some(), Is::Pr),
@@ -1591,6 +1920,8 @@ mod tests {
 			link: link(n),
 			title: title.into(),
 			assignees: assignees.iter().map(|a| a.to_string()).collect(),
+			author: None,
+			mentions: Vec::new(),
 			state: if open { Status::Backlog } else { Status::Done },
 			closed_at: None,
 			updated: None,
@@ -1636,6 +1967,11 @@ mod tests {
 			"c:ci -x:wip label:x,y",
 			r"label:a\,b odd:x,y",
 			"state:kanban/triage free  text -not:a:flag -plain",
+			"(author:@me OR mentions:@me) is:open",
+			"t:bug OR t:feature AND i:>=5",
+			"((t:bug OR t:feature)) -(t:chore h:<=1) words",
+			"updated:>@today-1w created:2026-01-01..* closed:*..@today+0d,none",
+			"label:x(y) (label:z)",
 		];
 		let out: Vec<String> = corpus
 			.iter()
@@ -1663,7 +1999,79 @@ mod tests {
 		  → label:a\,b label:odd:x\,y
 		state:kanban/triage free  text -not:a:flag -plain
 		  → state:kanban/triage -label:not:a:flag free text -plain
+		(author:@me OR mentions:@me) is:open
+		  → (author:@me OR mentions:@me) is:open
+		t:bug OR t:feature AND i:>=5
+		  → t:bug OR t:feature i:>=5
+		((t:bug OR t:feature)) -(t:chore h:<=1) words
+		  → (t:bug OR t:feature) -(t:chore h:<=1) words
+		updated:>@today-1w created:2026-01-01..* closed:*..@today+0d,none
+		  → updated:>@today-1w created:2026-01-01..* closed:*..@today,none
+		label:x(y) (label:z)
+		  → label:x(y) label:z
 		");
+	}
+
+	#[test]
+	fn gates_and_days_narrow() {
+		let mut cards = cards();
+		for (card, created) in cards.iter_mut().zip(["2026-01-03", "2026-01-01", "2026-01-04", "2026-01-02"]) {
+			card.created = Some(format!("{created}T12:00:00Z").parse().unwrap());
+		}
+		cards[0].author = Some("ann".into());
+		cards[2].mentions = vec!["ann".into()];
+		let out: Vec<String> = [
+			"t:bug OR t:feature",
+			"t:bug OR t:feature i:>=5",
+			"(t:bug OR t:feature) i:<=5",
+			"-(t:bug i:>=5)",
+			"author:@me OR mentions:@me",
+			"author:none",
+			"created:>=2026-01-03",
+			"created:2026-01-01..2026-01-02",
+			"created:none",
+			"created:<=@today",
+			"updated:<@today-999y,none",
+		]
+		.into_iter()
+		.map(|q| format!("{q}: {}", titles(&cards, &q.parse::<Query>().unwrap().run(&Within::default(), &cards, Some("ann")).unwrap())))
+		.collect();
+		let refused: Vec<String> = [
+			"(t:bug", "t:bug)", "t:bug OR", "OR t:bug", "t:bug AND", "()", "(t:bug words)", "words OR t:bug", "created:@today-1q", "created:@today1d", "created:*..*", "created:2026-13-01",
+		]
+		.into_iter()
+		.map(|q| format!("{q}: {}", q.parse::<Query>().map_or_else(|e| e.to_string(), |q| format!("parsed as {q}"))))
+		.collect();
+		insta::assert_snapshot!(format!("{}
+
+{}", out.join("
+"), refused.join("
+")), @r#"
+		t:bug OR t:feature: Crash on save · Dark mode · Typo in README
+		t:bug OR t:feature i:>=5: Crash on save · Dark mode · Typo in README
+		(t:bug OR t:feature) i:<=5: Dark mode · Typo in README
+		-(t:bug i:>=5): Dark mode · Typo in README · Untyped idea · bump deps
+		author:@me OR mentions:@me: Crash on save · bump deps
+		author:none: Dark mode · Typo in README · Untyped idea · bump deps
+		created:>=2026-01-03: Crash on save · bump deps
+		created:2026-01-01..2026-01-02: Dark mode · Typo in README
+		created:none: Untyped idea
+		created:<=@today: Crash on save · Dark mode · Typo in README · bump deps
+		updated:<@today-999y,none: Crash on save · Dark mode · Typo in README · Untyped idea · bump deps
+
+		(t:bug: unbalanced parentheses
+		t:bug): no type t:bug)
+		t:bug OR: OR joins clauses on both sides
+		OR t:bug: OR joins clauses on both sides
+		t:bug AND: AND joins clauses on both sides
+		(): () groups nothing
+		(t:bug words): free text ("words") stands outside parentheses and OR
+		words OR t:bug: free text ("words") stands outside parentheses and OR
+		created:@today-1q: created: takes a day (2026-01-31, @today, @today-1w: d w m y, up to 999), a bound of one (>=…), a range (…..…, * open) or none, got "@today-1q"
+		created:@today1d: created: takes a day (2026-01-31, @today, @today-1w: d w m y, up to 999), a bound of one (>=…), a range (…..…, * open) or none, got "@today1d"
+		created:*..*: created: takes a day (2026-01-31, @today, @today-1w: d w m y, up to 999), a bound of one (>=…), a range (…..…, * open) or none, got "*..*"
+		created:2026-13-01: created: takes a day (2026-01-31, @today, @today-1w: d w m y, up to 999), a bound of one (>=…), a range (…..…, * open) or none, got "2026-13-01"
+		"#);
 	}
 
 	#[test]
