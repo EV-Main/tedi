@@ -92,13 +92,18 @@ impl Ctx {
 		offered
 	}
 
-	/// What `at` holds right below it, orgs at the top, as far as it holds something on the board. A repo's
-	/// issues aside: the palette finds those.
+	/// What `at` holds right below it, as far as it holds something on the board; at the top every org, each owned one
+	/// under its main. A repo's issues aside: the palette finds those.
 	pub(super) fn below(&self, at: Option<&Point>) -> Vec<Offered> {
 		let orgs = self.orgs();
 		let Some(at) = at else {
-			let mut tops: Vec<Offered> = self.points().into_iter().filter(|p| p.above(&orgs).is_none()).filter_map(|p| self.offered(p)).collect(); // counted only once kept: a count runs the query
-			tops.sort_by_key(|o| o.name.to_lowercase());
+			let mut tops: Vec<Offered> = self
+				.points()
+				.into_iter()
+				.filter(|p| matches!(p, Point::Org(_)) || p.above(&orgs).is_none())
+				.filter_map(|p| self.offered(p))
+				.collect(); // counted only once kept: a count runs the query
+			tops.sort_by_key(|o| self.path(&o.point).to_lowercase());
 			return tops;
 		};
 		let owned: Vec<Point> = {

@@ -179,6 +179,16 @@ test("a point of the chain is a scope: down by the picker, up by its crumbs, and
   await expect(line(page)).not.toContainText("repo:");
 });
 
+test("Start from lists every org on the board at the top, each owned one under its main", async ({ page }) => {
+  await page.goto("/");
+  await open(page, "Triage desk");
+  await scoping(page);
+  const orgs = startable(page).getByRole("button", { name: /^(ev-main|service-arb|ev-estate)/ });
+  await expect(orgs).toHaveText([/^ev-main/, /^ev-estate/, /^service-arb/]);
+  await orgs.filter({ hasText: /^ev-estate/ }).click();
+  await expect(line(page).getByRole("navigation")).toHaveText("ev-main/ev-estate");
+});
+
 const COLUMNS = ["icebox", "triage", "selected", "in_progress", "in_review", "done", "wont_do", "backlog"];
 const columns = (page: Page) => page.locator('.tl-tab[data-panel^="col:"]').filter({ visible: true });
 

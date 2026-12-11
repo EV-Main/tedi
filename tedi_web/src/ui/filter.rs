@@ -232,13 +232,17 @@ fn StartFrom(scope: Slice, onleave: EventHandler<()>) -> Element {
 				span { class: "truncate px-2 pt-1.5 pb-0.5 text-overline text-ink-soft", if let Some(at) = at { "in {ctx.called(at)}" } else { "orgs" } }
 			}
 			for o in below {
-				MenuItem {
-					key: "{o.point}",
-					selected: false,
-					glyph: glyph_at(&o.point),
-					label: o.name,
-					meta: count(o.open),
-					onclick: move |_| ctx.scope_to(o.point.clone()),
+				div { key: "{o.point}", style: if at.is_none() && o.point.above(&ctx.orgs()).is_some() { "padding-left: 16px" } else { "" },
+					MenuItem {
+						selected: false,
+						glyph: glyph_at(&o.point),
+						label: o.name,
+						meta: count(o.open),
+						onclick: {
+							let point = o.point.clone();
+							move |_| ctx.scope_to(point.clone())
+						},
+					}
 				}
 			}
 			if !scopes.is_empty() {
