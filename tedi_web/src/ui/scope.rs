@@ -76,7 +76,7 @@ impl Ctx {
 		let q: Query = "is:open".parse().expect("a constant, valid query");
 		let mut narrowed = q.clone();
 		narrowed.narrow(&scope.terms(&self.orgs()));
-		if self.awaits(&Need::Query(narrowed)) {
+		if self.awaits(&Need::Query { query: narrowed, bodies: false }) {
 			return None;
 		}
 		let within = self.left_in(scope)?;

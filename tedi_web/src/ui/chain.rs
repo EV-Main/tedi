@@ -1,7 +1,10 @@
 //! A view boxed by the chain (Figma: 09 · Chain): what the workspace's scope is, the leaf issues right in it as a dock,
 //! and what else it holds as tabs, the selected one the same again. A tab's inside is made as it is first opened, and kept.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+	collections::{HashMap, HashSet},
+	sync::Arc,
+};
 
 use dioxus::prelude::*;
 use tedi_core::{
@@ -9,7 +12,7 @@ use tedi_core::{
 	board::{Card, Shown, Slice},
 	chain::Point,
 };
-use tilers::dioxus::{Band, DockPanel, Group, MinSize, PackedApi, PackedArea, PanelId, model::packed::GridState};
+use tilers::dioxus::{Band, DockPanel, Group, Hidden, MinSize, PackedApi, PackedArea, PanelId, model::packed::GridState};
 
 use super::{
 	Ctx, Seen,
@@ -149,7 +152,7 @@ fn Node(path: Vec<Point>) -> Element {
 fn held(ctx: &Ctx, nest: &Nest, at: &Point) -> Held {
 	let (board, hits) = (ctx.board.read(), nest.hits.read());
 	let place: HashMap<&IssueLink, usize> = hits.iter().enumerate().map(|(n, link)| (link, n)).collect();
-	let cards: HashMap<&IssueLink, &Card> = board.cards.iter().map(|c| (&c.link, c)).collect();
+	let cards: HashMap<&IssueLink, &Arc<Card>> = board.cards.iter().map(|c| (&c.link, c)).collect();
 	let parents: HashSet<&IssueLink> = board.cards.iter().filter_map(|c| c.parent.as_ref()).collect();
 	let (mut held, mut epics) = (Held::default(), Vec::new());
 	for point in board.below(at, &ctx.orgs()) {
@@ -222,7 +225,7 @@ fn MilestoneHead(link: MilestoneLink) -> Element {
 	let Some(target) = board.targets.iter().find(|t| t.link == link) else {
 		return rsx! { span { class: "text-body text-ink-soft", "{link.as_str()} is closed, or not stored here" } };
 	};
-	let hosted: Vec<&Card> = board.cards.iter().filter(|c| target.hosts(&c.link)).collect();
+	let hosted: Vec<&Arc<Card>> = board.cards.iter().filter(|c| target.hosts(&c.link)).collect();
 	let closed = hosted.iter().filter(|c| !c.open()).count();
 	let due = target.due_on.map(|at| at.strftime("%Y-%m-%d").to_string());
 	rsx! {
@@ -245,6 +248,14 @@ fn MilestoneHead(link: MilestoneLink) -> Element {
 #[component]
 fn IssueHead(link: IssueLink) -> Element {
 	let ctx = use_context::<Ctx>();
+	use_effect({
+		let link = link.clone();
+		move || {
+			if ctx.card(&link).is_some_and(|c| c.body.is_none()) {
+				ctx.want_bodies();
+			}
+		}
+	});
 	let Some(card) = ctx.card(&link) else {
 		return rsx! { span { class: "text-body text-ink-soft", "{link} is not on the board: not stored here" } };
 	};
@@ -255,8 +266,8 @@ fn IssueHead(link: IssueLink) -> Element {
 				Field { key: "{shown}", card: card.clone(), shown }
 			}
 		}
-		if !card.body.is_empty() {
-			div { class: "text-body-s text-ink-mid", Markdown { text: card.body.clone() } }
+		if let Some(body) = card.body.clone().filter(|b| !b.is_empty()) {
+			div { class: "text-body-s text-ink-mid", Markdown { text: body } }
 		}
 	}
 }
@@ -360,6 +371,7 @@ fn leaf(id: &PanelId) -> DockPanel {
 		title: title.clone(),
 		content: rsx! { Leaf { link } },
 		min: MinSize::Px { w: 224.0, h: 96.0 },
+		hidden: Hidden::Unmount,
 	}
 }
 

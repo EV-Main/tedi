@@ -1,16 +1,19 @@
 //! A view tile: the workspace's cards, boxed as the view says.
 
-use std::{collections::BTreeSet, str::FromStr as _};
+use std::{
+	collections::{BTreeSet, HashMap},
+	str::FromStr as _,
+};
 
 use dioxus::prelude::*;
 use ev_lib::uikit_dioxus::Logo;
 use strum::IntoEnumIterator as _;
 use tedi_core::{
 	IssueLink, MilestoneLink, NodeLink,
-	board::{GroupBy, Lift, Order, Placed, Shown, Target, Within, group},
+	board::{GroupBy, Lift, Order, Placed, QueryError, Shown, Target, Within, group},
 	workflow::State,
 };
-use tilers::dioxus::{Band, Config, DockPanel, Group, Keys, LockScope, MinSize, PackedApi, PackedArea, PanelId, Tile, model::packed::GridState};
+use tilers::dioxus::{Band, Config, DockPanel, Group, Hidden, Keys, LockScope, MinSize, PackedApi, PackedArea, PanelId, Tile, model::packed::GridState};
 
 pub(super) use super::card::CardView;
 use super::{
@@ -21,9 +24,15 @@ use super::{
 	route::Go,
 	sprint_panel,
 	toolbar::ViewToolbar,
+	window::{Viewport, Window, window},
 };
 use crate::api::{Boxing, LibraryEdit, Tint, Tints, View, ViewPart};
 
+/// The gap between a list's rows, `gap-1.5`.
+const GAP: f64 = 6.0;
+
+/// A group's sticky header on a phone, and the gap below it.
+const HEAD: f64 = 40.0;
 pub(super) type Groups = Vec<(String, Vec<Placed>)>;
 
 /// The view `name`: as last edited, against how it is kept.
@@ -43,13 +52,13 @@ pub fn SprintPanel(link: MilestoneLink) -> Element {
 	let board = ctx.board.read();
 	let Some(sprint) = board.targets.iter().find(|t| t.link == link) else {
 		return rsx! {
-			Behind { what: "a sprint", need: Need::Cards(Vec::new()),
+			Behind { what: "a sprint", need: Need::Cards { links: Vec::new(), bodies: false },
 				div { class: "p-3 text-sm text-ink-soft", "{link.as_str()} is no open sprint here" }
 			}
 		};
 	};
 	let links: Vec<IssueLink> = sprint.nodes.iter().filter_map(|n| if let NodeLink::Issue(l) = n { Some(l.clone()) } else { None }).collect();
-	rsx! { Behind { what: "sprint {sprint.title}", need: Need::Cards(links), Musts { sprint: sprint.clone() } } }
+	rsx! { Behind { what: "sprint {sprint.title}", need: Need::Cards { links, bodies: false }, Musts { sprint: sprint.clone() } } }
 }
 
 /// A sprint's tab: its title, once the board arrived.
@@ -198,14 +207,9 @@ fn ViewBody(defined: View) -> Element {
 		}
 	});
 	let by = use_memo(move || view.read().as_ref().map(|v| v.group_by.clone()));
-	// off the dock its tile stays mounted, out of sight: another workspace's
-	let docked = use_memo({
-		let id = PanelId(format!("view:{name}"));
-		move || ctx.api.read().is_some_and(|a| a.tab_ids().contains(&id))
-	});
-	let outcome = use_memo(move || docked().then(|| outcome(&ctx, by.read().as_ref()?)).flatten());
+	let outcome = use_memo(move || outcome(&ctx, by.read().as_ref()?));
 	let relaid = ctx.relaid.read().get(&name).copied().unwrap_or(0); // never laid out anew
-	let Some(view) = view.read().clone().filter(|_| docked()) else {
+	let Some(view) = view.read().clone() else {
 		return rsx! {};
 	};
 	let (Some(need), Some(outcome)) = (ctx.need(), outcome.read().clone()) else {
@@ -246,7 +250,10 @@ pub(super) fn outcome(ctx: &Ctx, by: &Boxing) -> Option<Result<Groups, String>> 
 		Err(why) => return Some(Err(why)),
 	};
 	let run = || -> Result<Groups, String> {
-		let mut hits = lens.search.run(&within, cards, ctx.me().as_deref()).map_err(|e| e.to_string())?;
+		let mut hits = match lens.search.run(&within, cards, ctx.me().as_deref()) {
+			Err(QueryError::Unbodied(_)) => return Ok(Vec::new()), // behind the loader: its need reads bodies
+			hits => hits.map_err(|e| e.to_string())?,
+		};
 		lens.sort.apply(cards, &mut hits, &workflows, ctx.me().as_deref(), &ctx.keys()).map_err(|e| e.to_string())?;
 		group(cards, &hits, by, &workflows, &within).map_err(|e| e.to_string())
 	};
@@ -426,6 +433,7 @@ fn column(id: PanelId, key: String) -> DockPanel {
 		label: Some(rsx! { ColumnHead { key: "{key}", group: key.clone() } }),
 		content: rsx! { Column { key: "{key}", group: key } },
 		min: MinSize::Px { w: 248.0, h: 120.0 },
+		hidden: Hidden::Unmount,
 	}
 }
 
@@ -546,7 +554,8 @@ fn Column(group: String) -> Element {
 	let groups = lanes.groups.read();
 	let members = groups.iter().find(|(k, _)| *k == group).map_or(&[][..], |(_, m)| m.as_slice());
 	let shown = lanes.view.read().shown.clone();
-	let drawn = use_drawn(members.len());
+	let seen = use_signal(Viewport::default);
+	let heights = use_signal(HashMap::<IssueLink, f64>::new);
 	let mut drop = use_drop(group.clone());
 	let here = |c: &tedi_core::board::Card| matches!(&by, GroupBy::State(w) if c.states.get(w).is_some_and(|s| s.to_string() == group));
 	// where the dragged card would land: its place in this column under the workspace's order
@@ -569,9 +578,15 @@ fn Column(group: String) -> Element {
 			if draggable { "Drop → {group}  ·  runs on_enter hooks" } else { "Only a workflow's columns take a drop" }
 		}
 	};
+	let drawn = window(members.iter().map(|p| &cards[p.card].link), &heights.read(), GAP, 0.0, seen());
 	rsx! {
 		div {
-			class: if over() { "flex h-full flex-col gap-1.5 overflow-y-auto rounded-[var(--radius)] outline outline-1 outline-ring" } else { "flex h-full flex-col gap-1.5 overflow-y-auto" },
+			class: if over() { "h-full overflow-y-auto rounded-[var(--radius)] outline outline-1 outline-ring" } else { "h-full overflow-y-auto" },
+			onscroll: move |e| look(seen, Viewport { top: e.scroll_top(), height: f64::from(e.client_height()) }),
+			onresize: move |e| {
+				let (height, top) = (e.get_border_box_size().expect("a resize observer reports its box").height, seen.peek().top);
+				look(seen, Viewport { top, height });
+			},
 			ondragover: move |e| {
 				e.prevent_default();
 				if !over() {
@@ -583,61 +598,86 @@ fn Column(group: String) -> Element {
 				over.set(false);
 				drop(e);
 			},
-			for (n , &Placed { card: i , lifted }) in members.iter().enumerate().take(drawn) {
-				Fragment { key: "{cards[i].link}",
-				if landing == Some(n) {
+			div { class: "flex flex-col gap-1.5", style: "padding-top: {drawn.before}px; padding-bottom: {drawn.after}px",
+				for (n , &Placed { card: i , lifted }) in members.iter().enumerate().skip(drawn.rows.start).take(drawn.rows.len()) {
+					Fragment { key: "{cards[i].link}",
+					if landing == Some(n) {
+						{slot.clone()}
+					}
+					div {
+						class: if dragged.read().as_ref() == Some(&cards[i].link) { "opacity-40" } else { "" },
+						draggable: if draggable { "true" } else { "false" },
+						ondragstart: { let link = cards[i].link.clone(); move |_| dragged.set(Some(link.clone())) },
+						ondragend: move |_| dragged.set(None),
+						onresize: measure(heights, cards[i].link.clone()),
+						CardView { card: cards[i].clone(), shown: shown.clone(), lifted }
+					}
+					}
+				}
+				if landing == Some(members.len()) {
 					{slot.clone()}
 				}
-				div {
-					class: if dragged.read().as_ref() == Some(&cards[i].link) { "opacity-40" } else { "" },
-					draggable: if draggable { "true" } else { "false" },
-					ondragstart: { let link = cards[i].link.clone(); move |_| dragged.set(Some(link.clone())) },
-					ondragend: move |_| dragged.set(None),
-					CardView { card: cards[i].clone(), shown: shown.clone(), lifted }
-				}
-				}
-			}
-			if landing == Some(members.len()) {
-				{slot.clone()}
 			}
 		}
 	}
 }
 
-/// How many of so many rows to draw: what a screen holds at once, the rest while the page is free.
-fn use_drawn(of: usize) -> usize {
-	let mut drawn = use_signal(|| 20);
-	use_effect(use_reactive!(|of| {
-		if drawn() < of {
-			spawn(async move {
-				gloo_timers::future::sleep(std::time::Duration::ZERO).await;
-				let now = *drawn.peek();
-				drawn.set(now + now.min(100));
-			});
+/// Moves `seen` to `at`; where it already is, nothing redraws: a redraw observes the list anew, which reports its size again.
+fn look(mut seen: Signal<Viewport>, at: Viewport) {
+	if *seen.peek() != at {
+		seen.set(at);
+	}
+}
+
+/// Keeps the height `link`'s row is drawn at.
+fn measure(mut heights: Signal<HashMap<IssueLink, f64>>, link: IssueLink) -> impl FnMut(Event<ResizeData>) {
+	move |e| {
+		let height = e.get_border_box_size().expect("a resize observer reports its box").height;
+		if heights.peek().get(&link) != Some(&height) {
+			heights.write().insert(link.clone(), height);
 		}
-	}));
-	drawn()
+	}
 }
 
 /// A board on a phone (Figma: 06a): its groups stacked, headers sticky; a long press on a card moves it.
 #[component]
 fn Stacked(view: View, groups: Groups) -> Element {
 	let ctx = use_context::<Ctx>();
-	let mut moving = use_signal(|| None::<tedi_core::board::Card>);
+	let mut moving = use_signal(|| None::<std::sync::Arc<tedi_core::board::Card>>);
 	let board = ctx.board.read();
 	let cards = &board.cards;
 	let workflow = match grouping(&view) {
 		GroupBy::State(w) => Some(w),
 		_ => None,
 	};
-	let drawn = use_drawn(groups.iter().map(|(_, m)| m.len()).max().unwrap_or(0)); // a view with no group
+	let seen = use_signal(Viewport::default);
+	let heights = use_signal(HashMap::<IssueLink, f64>::new);
+	let mut at = 0.0;
+	let laid: Vec<(String, Vec<Placed>, Window)> = groups
+		.into_iter()
+		.filter(|(_, m)| !m.is_empty())
+		.map(|(key, members)| {
+			let drawn = window(members.iter().map(|p| &cards[p.card].link), &heights.read(), GAP, at + HEAD, seen());
+			at = drawn.end;
+			(key, members, drawn)
+		})
+		.collect();
 	rsx! {
-		div { class: "flex h-full flex-col gap-1.5 overflow-auto",
-			for (key , members) in groups.into_iter().filter(|(_, m)| !m.is_empty()) {
-				div { key: "head-{key}", class: "sticky top-0 z-[5] bg-background pb-0.5", GroupHead { tint: view.boxes.tints.get(&key).copied(), group: key.clone(), count: members.len() } }
-				for Placed { card: i , lifted } in members.into_iter().take(drawn) {
+		div {
+			class: "flex h-full flex-col gap-1.5 overflow-auto",
+			onscroll: move |e| look(seen, Viewport { top: e.scroll_top(), height: f64::from(e.client_height()) }),
+			onresize: move |e| {
+				let (height, top) = (e.get_border_box_size().expect("a resize observer reports its box").height, seen.peek().top);
+				look(seen, Viewport { top, height });
+			},
+			for (key , members , drawn) in laid {
+				Fragment { key: "{key}",
+				div { class: "sticky top-0 z-[5] bg-background pb-0.5", GroupHead { tint: view.boxes.tints.get(&key).copied(), group: key.clone(), count: members.len() } }
+				div { class: "flex flex-col gap-1.5", style: "padding-top: {drawn.before}px; padding-bottom: {drawn.after}px",
+				for Placed { card: i , lifted } in members.into_iter().skip(drawn.rows.start).take(drawn.rows.len()) {
 					div {
 						key: "{key}-{cards[i].link}",
+						onresize: measure(heights, cards[i].link.clone()),
 						oncontextmenu: {
 							let card = cards[i].clone();
 							move |e: MouseEvent| {
@@ -647,6 +687,8 @@ fn Stacked(view: View, groups: Groups) -> Element {
 						},
 						CardView { card: cards[i].clone(), shown: view.shown.clone(), lifted }
 					}
+				}
+				}
 				}
 			}
 		}

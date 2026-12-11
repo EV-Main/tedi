@@ -444,7 +444,7 @@
    "pr": {
     "number": 212,
     "title": "metrics endpoint for stick rate",
-    "body": "",
+    "body": "Served for prometheus to scrape.",
     "state": "open",
     "author": "valeratrades",
     "assignees": [

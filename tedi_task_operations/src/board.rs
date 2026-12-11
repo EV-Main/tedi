@@ -416,10 +416,10 @@ impl<'a> Reading<'a> {
 	pub async fn read(&self, i: usize) -> Result<Vec<Part>> {
 		let unit = &self.units[i];
 		let states = &self.states[&unit.repo];
-		let part = |bytes, cards, unreadable| Part::Read {
+		let part = |bytes, cards: Vec<Card>, unreadable| Part::Read {
 			source: unit.source.clone(),
 			bytes,
-			cards,
+			cards: cards.into_iter().map(Arc::new).collect(),
 			unreadable,
 		};
 		if unit.source.holds == Holds::PullRequests {
@@ -669,7 +669,7 @@ pub(crate) fn card(issue: &Issue, parent: Option<IssueLink>, conflicted: bool, s
 		blocked_by: meta.blocked_by.clone(),
 		related: issue.contents.related.clone(),
 		parent,
-		body: issue.body().to_string(),
+		body: Some(issue.body().to_string()),
 		conflicted,
 		pr: None,
 	})
@@ -702,7 +702,7 @@ pub(crate) fn pr_card(repo: crate::RepoInfo, pr: PullRequest, states: &States, t
 		blocked_by: Vec::new(),
 		related: Vec::new(),
 		parent: None,
-		body: pr.body,
+		body: Some(pr.body),
 		conflicted: false,
 		pr: Some(Pr {
 			state: pr.state,

@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::{borrow::Cow, sync::OnceLock};
 
 use nucleo_matcher::{
 	Matcher, Utf32Str, Utf32String,
@@ -11,12 +11,12 @@ use super::{Candidate, SearchKind};
 const SEPARATOR: &str = " > ";
 
 /// A candidate in the shape matching runs on.
-pub(super) struct Prepared {
+pub(super) struct Prepared<'a> {
 	pub index: usize,
 	/// The displayed row: context, then title.
 	pub line: String,
 	/// Text, not `Utf32String`: it is never fuzzy-matched, and turning megabytes of it into graphemes dwarfs the search.
-	pub body: String,
+	pub body: Cow<'a, str>,
 	/// `body` lowercased, once a term ignoring case and not of ASCII alone searches it.
 	folded: OnceLock<String>,
 	title: Utf32String,
@@ -24,17 +24,17 @@ pub(super) struct Prepared {
 	/// Char offset of the title within `line`.
 	title_offset: usize,
 }
-impl Prepared {
-	pub fn new(index: usize, c: Candidate) -> Self {
+impl<'a> Prepared<'a> {
+	pub fn new(index: usize, c: Candidate<'a>) -> Self {
 		let context = c.context.join(SEPARATOR);
 		let line = match context.is_empty() {
-			true => c.title.clone(),
+			true => c.title.to_string(),
 			false => format!("{context}{SEPARATOR}{}", c.title),
 		};
 		let title_offset = line.chars().count() - c.title.chars().count();
 		Self {
 			index,
-			title: c.title.as_str().into(),
+			title: c.title.as_ref().into(),
 			context: context.as_str().into(),
 			body: c.body,
 			folded: OnceLock::new(),
@@ -132,7 +132,7 @@ impl Term {
 		let blind = self.ignore_case && needle.is_ascii(); // found case-blind in the body as it is, no folding it
 		let haystack = match self.ignore_case && !blind {
 			true => c.folded.get_or_init(|| c.body.to_lowercase()).as_str(),
-			false => c.body.as_str(),
+			false => c.body.as_ref(),
 		};
 		let at = move |&start: &usize| {
 			let found = haystack.as_bytes().get(start..start + needle.len());
@@ -467,12 +467,12 @@ mod tests {
 		let candidates: Vec<Candidate> = candidates
 			.iter()
 			.map(|(title, context, body)| Candidate {
-				title: title.to_string(),
+				title: (*title).into(),
 				context: context.split(" > ").filter(|s| !s.is_empty()).map(str::to_owned).collect(),
-				body: body.to_string(),
+				body: (*body).into(),
 			})
 			.collect();
-		rank(candidates.clone(), kind, query).unwrap().into_iter().map(|i| candidates[i].title.clone()).collect()
+		rank(candidates.clone(), kind, query).unwrap().into_iter().map(|i| candidates[i].title.to_string()).collect()
 	}
 	use SearchKind::*;
 

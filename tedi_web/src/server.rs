@@ -6,7 +6,9 @@ mod accounts;
 mod migrate;
 
 use std::{
-	collections::{BTreeMap, BTreeSet, HashMap},
+	collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+	hash::Hasher as _,
+	io::Write as _,
 	net::SocketAddr,
 	path::{Path, PathBuf},
 	sync::{Arc, LazyLock, OnceLock},
@@ -26,7 +28,7 @@ use ev_lib::accounts_server as acc;
 use futures::{Stream, StreamExt as _};
 use tedi_core::{
 	Blockers, Comment, CommentIdentity, Events, IssueContents, IssueLink, MilestoneLink, RepoInfo, Status,
-	board::{Answer, Board, GroupBy, Hit, Holds, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
+	board::{Answer, Board, Card, GroupBy, Hit, Holds, Line, Listing, Part, Query, Scope, Source as Held, Thread, Within, scope_at},
 	chain::Orgs,
 	conflict::{CommentEdit, Conflict, Edited, Field, FieldEdit},
 	workflow::{State, Workflow},
@@ -219,14 +221,19 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 }
 
 /// Its parts, a line each, as they are read: those the queries `first` show before the others.
-pub async fn board(headers: &HeaderMap, first: Vec<String>) -> Result<impl Stream<Item = Result<Bytes>> + use<>> {
+pub async fn board(headers: &HeaderMap, first: Vec<String>, held: Vec<u64>, bodied: bool) -> Result<impl Stream<Item = Result<Bytes>> + use<>> {
 	let reach = Caller::of(headers).await?.reach;
 	let first: Vec<Query> = first.iter().map(|q| q.parse()).collect::<Result<_, _>>()?;
 	let store = current().await?;
 	let steps = steps(&store, &reach, &first);
-	Ok(futures::stream::try_unfold((store, reach, steps.into_iter()), |(store, reach, mut steps)| async move {
+	let asked = Asked {
+		reach,
+		held: held.into_iter().collect(),
+		bodied,
+	};
+	Ok(futures::stream::try_unfold((store, asked, steps.into_iter()), |(store, asked, mut steps)| async move {
 		Ok(match steps.next() {
-			Some(step) => Some((store.lines(step, &reach).await?, (store, reach, steps))),
+			Some(step) => Some((store.lines(step, &asked).await?, (store, asked, steps))),
 			None => None,
 		})
 	}))
@@ -887,9 +894,18 @@ async fn pending(link: &Reached<IssueLink>) -> Result<Option<String>> {
 async fn whole(reach: Reach) -> Result<Board> {
 	let store = current().await?;
 	let mut board = Board::default();
-	for step in steps(&store, &reach, &[]) {
-		for line in store.lines(step, &reach).await?.split_inclusive(|b| *b == b'\n') {
-			board.extend([serde_json::from_slice(line)?]);
+	let steps = steps(&store, &reach, &[]);
+	let asked = Asked {
+		reach,
+		held: HashSet::new(),
+		bodied: true,
+	};
+	for step in steps {
+		for line in store.lines(step, &asked).await?.split_inclusive(|b| *b == b'\n') {
+			match serde_json::from_slice(line)? {
+				Line::Part(part) | Line::Unit(_, part) => board.extend([part]),
+				Line::Kept(_) => unreachable!("nothing is held"),
+			}
 		}
 	}
 	Ok(board)
@@ -915,39 +931,86 @@ fn steps(store: &Store, reach: &Reach, first: &[Query]) -> Vec<Step> {
 /// The store as it stands, its units' lines kept as they are first read: by whoever asks, or ahead of them.
 struct Store {
 	reading: Reading<'static>,
-	units: HashMap<usize, OnceCell<Bytes>>,
+	/// Each unit as sent with every body, and without those of closed issues and pull requests.
+	units: HashMap<usize, OnceCell<[Sent; 2]>>,
 }
 impl Store {
-	async fn lines(&self, step: Step, reach: &Reach) -> Result<Bytes> {
+	async fn lines(&self, step: Step, asked: &Asked) -> Result<Bytes> {
 		match step {
-			Step::Head => line(&self.reading.head(reach)),
-			Step::Unit(i) => self.unit(i).await,
+			Step::Head => line(&Line::Part(self.reading.head(&asked.reach))),
+			Step::Unit(i) => {
+				let [bodied, bodiless] = self.unit(i).await?;
+				let sent = if asked.bodied { bodied } else { bodiless };
+				match asked.held.contains(&sent.unit) {
+					true => line(&Line::Kept(sent.unit)),
+					false => Ok(sent.lines.clone()),
+				}
+			}
 			Step::Ranks => {
-				for (i, _) in self.reading.units(reach).filter(|(_, source)| source.holds == Holds::OpenIssues) {
+				for (i, _) in self.reading.units(&asked.reach).filter(|(_, source)| source.holds == Holds::OpenIssues) {
 					self.unit(i).await?;
 				}
-				line(&self.reading.ranks(reach))
+				line(&Line::Part(self.reading.ranks(&asked.reach)))
 			}
 		}
 	}
 
-	async fn unit(&self, i: usize) -> Result<Bytes> {
+	async fn unit(&self, i: usize) -> Result<&[Sent; 2]> {
 		let read = async {
-			let mut lines = Vec::new();
-			for part in self.reading.read(i).await? {
-				lines.extend_from_slice(&line(&part)?);
-			}
+			let parts = self.reading.read(i).await?;
+			let bodiless: Vec<Part> = parts
+				.iter()
+				.map(|part| match part {
+					Part::Read { source, bytes, cards, unreadable } if source.holds != Holds::OpenIssues => Part::Read {
+						source: source.clone(),
+						bytes: *bytes,
+						cards: cards.iter().map(|c| Arc::new(Card { body: None, ..(**c).clone() })).collect(),
+						unreadable: unreadable.clone(),
+					},
+					part => part.clone(),
+				})
+				.collect();
 			tokio::task::yield_now().await; // reading never waits: what is read leaves before the next is
-			Ok(Bytes::from(lines))
+			Ok([Sent::of(&parts)?, Sent::of(&bodiless)?])
 		};
-		self.units[&i].get_or_try_init(|| read).await.cloned()
+		self.units[&i].get_or_try_init(|| read).await
 	}
 }
 
-fn line(part: &Part) -> Result<Bytes> {
-	let mut line = serde_json::to_vec(part)?;
-	line.push(b'\n');
-	Ok(line.into())
+/// A unit's lines, and the hash naming it, of them.
+struct Sent {
+	unit: u64,
+	lines: Bytes,
+}
+impl Sent {
+	fn of(parts: &[Part]) -> Result<Self> {
+		let parts = parts.iter().map(serde_json::to_vec).collect::<Result<Vec<_>, _>>()?;
+		let mut hasher = std::hash::DefaultHasher::new(); // keyed alike in every process: a page outlives a restart
+		parts.iter().for_each(|p| hasher.write(p));
+		let unit = hasher.finish();
+		let mut lines = Vec::with_capacity(parts.iter().map(|p| p.len() + 32).sum());
+		for part in parts {
+			write!(lines, "{{\"Unit\":[{unit},")?;
+			lines.extend_from_slice(&part);
+			lines.extend_from_slice(b"]}\n"); // `Line::Unit` without serializing the part again
+		}
+		Ok(Self { unit, lines: lines.into() })
+	}
+}
+
+/// What a read of the board asks for.
+struct Asked {
+	reach: Reach,
+	/// The units the reader holds, which it is told are kept rather than sent.
+	held: HashSet<u64>,
+	/// Whether closed issues and pull requests come with their bodies.
+	bodied: bool,
+}
+
+fn line(line: &Line) -> Result<Bytes> {
+	let mut bytes = serde_json::to_vec(line)?;
+	bytes.push(b'\n');
+	Ok(bytes.into())
 }
 
 /// The store since the last change.

@@ -839,10 +839,12 @@ pub async fn off(what: String, percent: u64, late: u64) -> Result<(), ServerFnEr
 	Ok(())
 }
 
-/// The board's parts within the viewer's reach, a JSON line each, as they are read: those the queries `first` show before the others.
+/// The board's parts within the viewer's reach, a JSON line (`tedi_core::board::Line`) each, as they are read: those the
+/// queries `first` show before the others. A unit `held` is told kept; `bodied`, closed issues and pull requests come
+/// with their bodies.
 #[post("/api/board", headers: HeaderMap)]
-pub async fn board(first: Vec<String>) -> Result<ByteStream, ServerFnError> {
-	let lines = crate::server::board(&headers, first).await.map_err(failed)?;
+pub async fn board(first: Vec<String>, held: Vec<u64>, bodied: bool) -> Result<ByteStream, ServerFnError> {
+	let lines = crate::server::board(&headers, first, held, bodied).await.map_err(failed)?;
 	let context = FullstackContext::current().expect("in a server fn");
 	context.add_response_header(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
 	Ok(lines.into())

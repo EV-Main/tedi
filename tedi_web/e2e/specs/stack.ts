@@ -42,6 +42,7 @@ async function signIn(n: number): Promise<string> {
 export default async function stack({ metadata }: FullConfig) {
   const env = { ...process.env, E2E_HOME: HOME, E2E_PORT: String(SERVER), E2E_RESEED: "1", E2E_REBUILD: "1" };
   const seal = `${here}.bundle/seal.key`;
+  mkdirSync(`${here}.bundle`, { recursive: true }); // a fresh checkout has no bundle yet
   writeFileSync(seal, Buffer.alloc(32, 7).toString("base64"));
   const args = ["--origin", `http://127.0.0.1:${PORT}`, "--seal-key", seal];
   execFileSync(`${here}serve.sh`, args, { env, stdio: ["ignore", 2, 2] });

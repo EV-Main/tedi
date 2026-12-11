@@ -304,7 +304,7 @@ impl Local {
 	}
 
 	/// Every issue file under a project, with its search candidate, most recently modified first.
-	pub fn issue_candidates() -> Result<Vec<(PathBuf, Candidate)>> {
+	pub fn issue_candidates() -> Result<Vec<(PathBuf, Candidate<'static>)>> {
 		struct Entry {
 			path: PathBuf,
 			/// The directory for a `__main__` file, else the file itself.
@@ -365,9 +365,9 @@ impl Local {
 					e.modified,
 					e.path.clone(),
 					Candidate {
-						title,
+						title: title.into(),
 						context,
-						body: e.body.clone(),
+						body: e.body.clone().into(),
 					},
 				))
 			})

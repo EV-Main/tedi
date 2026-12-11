@@ -4,17 +4,17 @@
 mod picker;
 mod query;
 
-use std::{cell::RefCell, cmp::Reverse};
+use std::{borrow::Cow, cell::RefCell, cmp::Reverse};
 
 use query::{Prepared, Query};
 
 /// One searchable item. Selection maps back by its index in the input, which is also the final tiebreak.
 #[derive(Clone, Debug)]
-pub struct Candidate {
-	pub title: String,
+pub struct Candidate<'a> {
+	pub title: Cow<'a, str>,
 	/// Containing scopes, outermost first; the row shows them before the title.
 	pub context: Vec<String>,
-	pub body: String,
+	pub body: Cow<'a, str>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -54,7 +54,7 @@ pub enum SearchError {
 }
 
 /// Indices of the candidates matching `query`, best first.
-pub fn rank(candidates: Vec<Candidate>, kind: SearchKind, query: &str) -> Result<Vec<usize>, SearchError> {
+pub fn rank(candidates: Vec<Candidate<'_>>, kind: SearchKind, query: &str) -> Result<Vec<usize>, SearchError> {
 	let query = Query::parse(kind, query)?;
 	let prepared: Vec<Prepared> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
 	Ok(ranked(&prepared, &query).into_iter().map(|(index, _)| index).collect())
@@ -62,8 +62,8 @@ pub fn rank(candidates: Vec<Candidate>, kind: SearchKind, query: &str) -> Result
 
 /// 0 matches → `None`; 1, or 1 with every term contiguous in its row → it; else interactive picker over all candidates, prefilled with `query`.
 #[cfg(feature = "picker")]
-pub async fn pick(candidates: Vec<Candidate>, kind: SearchKind, query: Option<&str>) -> Result<Option<usize>, SearchError> {
-	let prepared: Vec<Prepared> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
+pub async fn pick(candidates: Vec<Candidate<'static>>, kind: SearchKind, query: Option<&str>) -> Result<Option<usize>, SearchError> {
+	let prepared: Vec<Prepared<'static>> = candidates.into_iter().enumerate().map(|(i, c)| Prepared::new(i, c)).collect();
 	let Some(q) = query else {
 		return picker::run(prepared, kind, "").await;
 	};

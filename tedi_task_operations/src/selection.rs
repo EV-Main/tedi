@@ -268,7 +268,11 @@ impl Selected {
 			let (title, body) = node_title_and_body(node)?;
 			titles.insert(node, title.clone());
 			let context = path[..path.len() - 1].iter().map(|n| titles[n].clone()).collect(); // every prefix is an earlier candidate
-			searchable.push(Candidate { title, context, body });
+			searchable.push(Candidate {
+				title: title.into(),
+				context,
+				body: body.into(),
+			});
 		}
 		let idx = search::pick(searchable, kind, pattern)
 			.await

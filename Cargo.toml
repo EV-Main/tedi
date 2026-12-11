@@ -78,7 +78,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "std",
     "tls12",
 ] }
-serde = { version = "^1.0.229", features = ["derive"] }
+serde = { version = "^1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "^1.0.154", features = ["std"] }
 skim = { version = "~5.9", default-features = false } # pinned to minor: we replace `App::matcher`, reachable only through `app_mut`
 smart-default = "^0.7"
@@ -107,7 +107,7 @@ gloo-timers = "0.4"
 hex = "0.4"
 hmac = "0.13"
 sha2 = "0.11"
-tilers = "0.8"
+tilers = "0.9"
 tokio-stream = "0.1"
 tower-http = "0.7"
 wasm-bindgen = "=0.2.129"                                 # the flake's wasm-bindgen-cli is this version; a skew is a hard error

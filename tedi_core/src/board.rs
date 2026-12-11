@@ -5,6 +5,7 @@ use std::{
 	collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 	path::PathBuf,
 	str::FromStr,
+	sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use crate::{
 /// Each `fn:` key's value of each card, by card index; `None`: unset.
 pub type Keys = HashMap<String, Vec<Option<Computed>>>;
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Card {
 	pub link: IssueLink,
 	pub title: String,
@@ -50,8 +51,8 @@ pub struct Card {
 	/// GitHub's "relates to" links, sorted.
 	pub related: Vec<IssueLink>,
 	pub parent: Option<IssueLink>,
-	/// As GitHub holds it: `# Blockers` included.
-	pub body: String,
+	/// As GitHub holds it: `# Blockers` included. `None`: a closed issue's or a pull request's, read without bodies.
+	pub body: Option<String>,
 	/// Shown as of consensus: a clash on it waits for resolution.
 	pub conflicted: bool,
 	/// `Some` on a pull request: read-only but for its review requests, with no blockers or children of its own.
@@ -66,16 +67,17 @@ impl Card {
 	/// changes nothing: already so, or an item holding sub-blockers or notes, which is structure of its own.
 	pub fn link_blocker(&self, blocker: &IssueLink, on: bool) -> Option<FieldEdit> {
 		let home = self.link.project();
-		let (body, mut blockers) = blockers::split_blockers(&self.body);
+		let held = self.body.as_deref().expect("blockers are linked on a card read with its body");
+		let (body, mut blockers) = blockers::split_blockers(held);
 		match on {
 			true if blockers.issue_links(home).contains(blocker) => return None,
 			true => blockers.join(blocker, home),
 			false => blockers.drop_unlinked(home, &[], std::slice::from_ref(blocker)),
 		}
 		let new = blockers::with_blockers(&Events::parse(&body), &blockers).to_string();
-		(new != self.body).then(|| FieldEdit {
+		(new != held).then(|| FieldEdit {
 			field: Field::Body,
-			seen: self.body.clone(),
+			seen: held.to_string(),
 			new,
 		})
 	}
@@ -99,7 +101,7 @@ impl Card {
 			}
 			Field::Body => {
 				let (body, blockers) = blockers::split_blockers(value);
-				self.body = blockers::with_blockers(&Events::parse(&body), &blockers).to_string();
+				self.body = Some(blockers::with_blockers(&Events::parse(&body), &blockers).to_string());
 			}
 			Field::Related => self.related = links(value)?,
 			Field::Parent => self.parent = links(value)?.pop(),
@@ -109,7 +111,7 @@ impl Card {
 	}
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Pr {
 	pub state: PrState,
 	pub closes: Vec<IssueLink>,
@@ -189,7 +191,7 @@ pub struct Unreadable {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Board {
-	pub cards: Vec<Card>,
+	pub cards: Vec<Arc<Card>>,
 	pub targets: Vec<Target>,
 	/// Shown beside the board, not hidden by it.
 	pub unreadable: Vec<Unreadable>,
@@ -275,7 +277,11 @@ impl Extend<Part> for Board {
 				}
 				Part::Ranks(mut ranks) =>
 					for card in &mut self.cards {
-						card.rank = ranks.remove(&card.link.to_string()).or(card.rank);
+						if let Some(rank) = ranks.remove(&card.link.to_string())
+							&& card.rank != Some(rank)
+						{
+							Arc::make_mut(card).rank = Some(rank); // a card a reader keeps between reads is copied only when its rank moved
+						}
 					},
 			}
 		}
@@ -296,11 +302,21 @@ pub enum Part {
 	Read {
 		source: Source,
 		bytes: u64,
-		cards: Vec<Card>,
+		cards: Vec<Arc<Card>>,
 		unreadable: Vec<Unreadable>,
 	},
 	/// Of the open issues, which decide them together.
 	Ranks(BTreeMap<String, Rank>),
+}
+
+/// A line of a board's read. A unit is named by a hash of what it was sent as, so a reader holding it is told it is kept
+/// instead of sent it again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum Line {
+	/// The head, or the ranks.
+	Part(Part),
+	Unit(u64, Part),
+	Kept(u64),
 }
 
 /// What a board is read from, apart so that a view waits only for those it shows.
@@ -349,6 +365,8 @@ pub enum QueryError {
 	Point(#[from] BadName),
 	#[error(transparent)]
 	Search(#[from] tedi_utils::search::SearchError),
+	#[error("{0} was read without its body, which free text searches")]
+	Unbodied(IssueLink),
 }
 
 /// `repo:EV-Service-Arb/*,EV-Main/tilers assignee:@me state:kanban/triage,kanban/selected -t:chore i:>=5,none h:<=8 is:blocked label:x free text`,
@@ -365,7 +383,7 @@ pub struct Query {
 }
 impl Query {
 	/// Indices into `cards` of those `within` leaves in that match, best first: by free text when there is any, else by rank.
-	pub fn run(&self, within: &Within, cards: &[Card], me: Option<&str>) -> Result<Vec<usize>, QueryError> {
+	pub fn run(&self, within: &Within, cards: &[Arc<Card>], me: Option<&str>) -> Result<Vec<usize>, QueryError> {
 		let asking = Asking::new(cards, me);
 		let passing: Vec<usize> = (0..cards.len())
 			.filter(|&i| within.holds(&cards[i], &asking) && self.all.iter().all(|e| e.holds(&cards[i], &asking)))
@@ -373,19 +391,22 @@ impl Query {
 		if self.text.is_empty() {
 			let mut sorted = passing;
 			sorted.sort_by_key(|&i| {
-				let Card { rank, importance, link, .. } = &cards[i];
+				let Card { rank, importance, link, .. } = &*cards[i];
 				(std::cmp::Reverse(*rank), importance.is_none(), link.project(), link.number()) // rank counts an unset `i:` as its default
 			});
 			return Ok(sorted);
 		}
-		let candidates: Vec<tedi_utils::search::Candidate> = passing
+		let candidates = passing
 			.iter()
-			.map(|&i| tedi_utils::search::Candidate {
-				title: cards[i].title.clone(),
-				context: vec![cards[i].link.project().to_string()],
-				body: cards[i].body.clone(),
+			.map(|&i| {
+				let card = &cards[i];
+				Ok(tedi_utils::search::Candidate {
+					title: card.title.as_str().into(),
+					context: vec![card.link.project().to_string()],
+					body: card.body.as_deref().ok_or_else(|| QueryError::Unbodied(card.link.clone()))?.into(),
+				})
 			})
-			.collect();
+			.collect::<Result<Vec<_>, QueryError>>()?;
 		Ok(tedi_utils::search::rank(candidates, tedi_utils::search::SearchKind::Fuzzy, &self.text)?
 			.into_iter()
 			.map(|i| passing[i])
@@ -419,6 +440,11 @@ impl Query {
 	}
 
 	/// Whether what it shows is read from `source`: what may match, and every open issue when one does, as they rank and block each other.
+	/// Whether it searches free text, which reads every body.
+	pub fn reads_bodies(&self) -> bool {
+		!self.text.is_empty()
+	}
+
 	pub fn needs(&self, source: &Source) -> bool {
 		let holds = |holds: Holds| {
 			self.clauses().filter(|c| c.facet() == Facet::Is).all(|c| match c.negated {
@@ -473,7 +499,7 @@ impl Query {
 
 	/// Every value of `facet` the query's hits `within` take, with the facet's own clauses lifted (never
 	/// `within`), most taken first, `me` among the assignees as `@me` too; and each value those clauses pick, taken or not.
-	pub fn tally(&self, facet: Facet, within: &Within, cards: &[Card], me: Option<&str>) -> Result<Vec<Tally>, QueryError> {
+	pub fn tally(&self, facet: Facet, within: &Within, cards: &[Arc<Card>], me: Option<&str>) -> Result<Vec<Tally>, QueryError> {
 		let mut rest = self.clone();
 		rest.clear(facet);
 		let hits = rest.run(within, cards, me)?;
@@ -566,7 +592,7 @@ pub struct Sort {
 }
 impl Sort {
 	/// A stable sort of `hits` by this key alone; `place` is each card's place in the query's order.
-	fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, place: &[usize], me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
+	fn apply(&self, cards: &[Arc<Card>], hits: &mut [usize], workflows: &Trees, place: &[usize], me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
 		use std::cmp::Reverse;
 		fn by<K: Ord>(hits: &mut [usize], reversed: bool, key: impl Fn(usize) -> Option<K>) {
 			let mut keyed: Vec<(Option<K>, usize)> = hits.iter().map(|&i| (key(i), i)).collect();
@@ -619,7 +645,7 @@ impl Order {
 
 	/// Reorders `hits` (as `Query::run` ordered them); ties keep that order.
 	/// `me`: who `@me` is; `keys`: what each `fn:` key gives each card.
-	pub fn apply(&self, cards: &[Card], hits: &mut [usize], workflows: &Trees, me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
+	pub fn apply(&self, cards: &[Arc<Card>], hits: &mut [usize], workflows: &Trees, me: Option<&str>, keys: &Keys) -> Result<(), WorkflowError> {
 		let mut place = vec![usize::MAX; cards.len()];
 		for (at, &i) in hits.iter().enumerate() {
 			place[i] = at;
@@ -1008,7 +1034,7 @@ pub enum Lift {
 /// in its order, every leaf present even when empty, and a further step counts as above: a blocker in an
 /// earlier one than what it blocks goes over to that one's. An open card a Bottlenecks presses on `within` stands
 /// no earlier than the workflow's leaf for it; one in no state of the workflow is left out. Other keys sort by name, the ungrouped last.
-pub fn group(cards: &[Card], hits: &[usize], by: &GroupBy, workflows: &Trees, within: &Within) -> Result<Vec<(String, Vec<Placed>)>, WorkflowError> {
+pub fn group(cards: &[Arc<Card>], hits: &[usize], by: &GroupBy, workflows: &Trees, within: &Within) -> Result<Vec<(String, Vec<Placed>)>, WorkflowError> {
 	let open: HashMap<&IssueLink, usize> = cards.iter().enumerate().filter(|(_, c)| c.open()).map(|(i, c)| (&c.link, i)).collect();
 	let blockers: Vec<Vec<usize>> = cards
 		.iter()
@@ -1204,7 +1230,7 @@ struct Asking<'a> {
 	now: jiff::ZonedDateTime,
 }
 impl<'a> Asking<'a> {
-	fn new(cards: &'a [Card], me: Option<&'a str>) -> Self {
+	fn new(cards: &'a [Arc<Card>], me: Option<&'a str>) -> Self {
 		Self {
 			me,
 			open: open(cards),
@@ -1733,7 +1759,7 @@ fn names(pattern: &str, project: RepoInfo) -> bool {
 	}
 }
 
-fn open(cards: &[Card]) -> HashSet<&IssueLink> {
+fn open(cards: &[Arc<Card>]) -> HashSet<&IssueLink> {
 	cards.iter().filter(|c| c.open()).map(|c| &c.link).collect()
 }
 
@@ -1911,12 +1937,12 @@ mod tests {
 		BTreeMap::from([("kanban".to_string(), workflow)])
 	}
 
-	fn card(n: u64, title: &str, repo: &str, state: &str, labels: &[&str], assignees: &[&str], blocked_by: &[u64]) -> Card {
+	fn card(n: u64, title: &str, repo: &str, state: &str, labels: &[&str], assignees: &[&str], blocked_by: &[u64]) -> Arc<Card> {
 		let link = |n: u64| IssueLink::parse(&format!("https://github.com/o/{repo}/issues/{n}")).expect("a github issue url");
 		let labels: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
 		let scheme = Scheme::from(labels.as_slice());
 		let open = !["done", "wont_do", "backlog"].contains(&state);
-		Card {
+		Arc::new(Card {
 			link: link(n),
 			title: title.into(),
 			assignees: assignees.iter().map(|a| a.to_string()).collect(),
@@ -1936,13 +1962,13 @@ mod tests {
 			blocked_by: blocked_by.iter().map(|&b| link(b)).collect(),
 			related: Vec::new(),
 			parent: None,
-			body: String::new(),
+			body: Some(String::new()),
 			conflicted: false,
 			pr: None,
-		}
+		})
 	}
 
-	fn cards() -> Vec<Card> {
+	fn cards() -> Vec<Arc<Card>> {
 		vec![
 			card(1, "Crash on save", "app", "triage", &["t:bug", "i:8", "h:3"], &["ann"], &[]),
 			card(2, "Dark mode", "app", "selected", &["t:feature", "i:5"], &["bob"], &[1]),
@@ -1952,7 +1978,7 @@ mod tests {
 		]
 	}
 
-	fn titles(cards: &[Card], hits: &[usize]) -> String {
+	fn titles(cards: &[Arc<Card>], hits: &[usize]) -> String {
 		hits.iter().map(|&i| cards[i].title.as_str()).collect::<Vec<_>>().join(" · ")
 	}
 
@@ -2016,10 +2042,10 @@ mod tests {
 	fn gates_and_days_narrow() {
 		let mut cards = cards();
 		for (card, created) in cards.iter_mut().zip(["2026-01-03", "2026-01-01", "2026-01-04", "2026-01-02"]) {
-			card.created = Some(format!("{created}T12:00:00Z").parse().unwrap());
+			Arc::make_mut(card).created = Some(format!("{created}T12:00:00Z").parse().unwrap());
 		}
-		cards[0].author = Some("ann".into());
-		cards[2].mentions = vec!["ann".into()];
+		Arc::make_mut(&mut cards[0]).author = Some("ann".into());
+		Arc::make_mut(&mut cards[2]).mentions = vec!["ann".into()];
 		let out: Vec<String> = [
 			"t:bug OR t:feature",
 			"t:bug OR t:feature i:>=5",
@@ -2205,7 +2231,7 @@ mod tests {
 			card(2, "set to the default", "app", "triage", &["i:3"], &[], &[]),
 		];
 		for c in &mut cards {
-			c.rank = Some(30_003); // `i:3` and an unset `i:` (ranked as 3) tie
+			Arc::make_mut(c).rank = Some(30_003); // `i:3` and an unset `i:` (ranked as 3) tie
 		}
 		let hits = Query::from_str("is:open").unwrap().run(&Within::default(), &cards, None).unwrap();
 		assert_eq!(titles(&cards, &hits), "set to the default · defaulted");
@@ -2293,8 +2319,9 @@ mod tests {
 		let at = |repo: &str, n: u64| IssueLink::parse(&format!("https://github.com/{repo}/issues/{n}")).unwrap();
 		let issue = |repo: &str, n: u64, state: &str, parent: Option<u64>, blocked_by: &[u64]| {
 			let mut c = card(n, &format!("{repo}#{n}"), "x", state, &[], &[], &[]);
-			(c.link, c.parent) = (at(repo, n), parent.map(|p| at(repo, p)));
-			c.blocked_by = blocked_by.iter().map(|&b| at(repo, b)).collect();
+			let made = Arc::make_mut(&mut c);
+			(made.link, made.parent) = (at(repo, n), parent.map(|p| at(repo, p)));
+			made.blocked_by = blocked_by.iter().map(|&b| at(repo, b)).collect();
 			c
 		};
 		let target = |url: &str, title: &str, hosted: &[IssueLink], contains: &[&str]| Target {
@@ -2511,7 +2538,7 @@ mod tests {
 	fn sorts_unset_first_either_way() {
 		let mut cards = cards();
 		for (card, created) in cards.iter_mut().zip(["2026-01-03", "2026-01-01", "2026-01-04", "2026-01-02"]) {
-			card.created = Some(format!("{created}T00:00:00Z").parse().unwrap());
+			Arc::make_mut(card).created = Some(format!("{created}T00:00:00Z").parse().unwrap());
 		}
 		let hits: Vec<usize> = (0..cards.len()).collect();
 		let out: Vec<String> = [
