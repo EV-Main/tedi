@@ -457,7 +457,7 @@ fn a_board_opened_as_a_profile_is_theirs_and_lands_on_its_home() {
 
 	let dev = dev_of(&ctx, port, "alice");
 	let (_dev, dev_port) = serve(&dev, &format!("github_token = \"test_token\"\n{BOARD}"), &["--home", &home, "--profile", "github:carol"]);
-	let dev_board = || call(dev_port, "POST", "/api/board", None, Some(json!({ "first": [] }))).1;
+	let dev_board = || call(dev_port, "POST", "/api/board", None, Some(json!({ "first": [], "held": [], "bodied": true }))).1;
 	until("carol's reach is pulled with the dev board's own GitHub", || dev_board().contains("Secret plan"));
 	assert!(!dev_board().contains("Team task"), "carol's reach alone, never alice's");
 	let setup: Value = serde_json::from_str(&call(dev_port, "GET", "/api/setup", None, None).1).unwrap();
@@ -481,7 +481,7 @@ fn a_board_opened_as_a_profile_is_theirs_and_lands_on_its_home() {
 	until("the home's state, and the edit its hook made as alice, show on the dev board", || {
 		dev_board()
 			.lines()
-			.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Read"]["cards"].as_array().cloned().unwrap_or_default())
+			.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Unit"][1]["Read"]["cards"].as_array().cloned().unwrap_or_default())
 			.any(|c| c["title"] == "Secret plan" && c["states"]["kanban"] == "selected" && c["assignees"] == json!(["alice"]))
 	});
 

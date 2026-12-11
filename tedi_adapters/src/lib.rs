@@ -6,6 +6,6 @@ pub mod home;
 
 // reqwest is built without a bundled TLS provider; `Err` only means one is already installed
 pub(crate) fn client_builder() -> reqwest::ClientBuilder {
-	rustls::crypto::ring::default_provider().install_default().ok();
+	rustls::crypto::aws_lc_rs::default_provider().install_default().ok();
 	reqwest::Client::builder()
 }
