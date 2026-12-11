@@ -100,6 +100,7 @@
             cargoLock.lockFile = ./Cargo.lock;
 
             RUSTC_WRAPPER = "";
+            TEDI_BUILD = "${self.shortRev or self.dirtyShortRev} ${toString self.lastModified}"; # the sandbox has no git
             doCheck = false; # snapshot tests are colour-sensitive in the sandbox; CI test jobs run them
           };
           # The board's client, what `tedi web --public` serves; `basePath` is the path it is served under.

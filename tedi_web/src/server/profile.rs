@@ -6,7 +6,7 @@ use std::{
 	sync::{Arc, Mutex, RwLock},
 };
 
-use color_eyre::eyre::{Result, bail, eyre};
+use color_eyre::eyre::{Result, WrapErr as _, bail, eyre};
 use tedi_adapters::home::Home;
 use tedi_core::workflow::State;
 use tedi_task_operations::{RepoInfo, local::States, workflow::Workflows};
@@ -37,7 +37,7 @@ pub(super) async fn hear(home: &Home) -> Result<()> {
 
 /// The profile's reach, pulled anew with the instance's own GitHub; what that doesn't reach is told once.
 pub(super) async fn pull(home: &Home) -> Result<()> {
-	hear(home).await?;
+	hear(home).await.wrap_err("nothing of the profile's is pulled until the home is read again")?;
 	let reach = held().reach.clone();
 	let owners: BTreeSet<&str> = reach.iter().map(|r| r.split_once('/').expect("listed as `owner/repo`").0).collect();
 	let mut listed = Vec::new();
@@ -81,7 +81,7 @@ pub(super) async fn follow(home: &Home) -> Result<()> {
 			.await;
 		match followed {
 			Ok(()) => tracing::warn!("the home ended its ticks: following anew"),
-			Err(e) => tracing::warn!("following the home: {e}"), // its board is read as it is reached again
+			Err(e) => tracing::warn!("this board misses the home's changes until it follows them again: {e}"), // its board is read as it is reached again
 		}
 		tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 	}

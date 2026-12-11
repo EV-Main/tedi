@@ -80,6 +80,7 @@ rustls = { version = "0.23", default-features = false, features = [
 ] }
 serde = { version = "^1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "^1.0.154", features = ["std"] }
+serde_path_to_error = "0.1"
 skim = { version = "~5.9", default-features = false } # pinned to minor: we replace `App::matcher`, reachable only through `app_mut`
 smart-default = "^0.7"
 starlark = "=0.14.3" # turns on serde_json's arbitrary_precision for the whole binary: a number under a flatten or an untagged enum doesn't read back from JSON

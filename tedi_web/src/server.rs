@@ -125,7 +125,7 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 
 	let mut router = Router::new().register_server_functions().with_state(FullstackState::headless());
 	if let Viewer::Profile(home) = &settings().viewer {
-		profile::hear(home).await?;
+		profile::hear(home).await.wrap_err("this board can't open: the profile's reach is the home's to name")?;
 	}
 	if let Viewer::GitHub { origin, app, seal, .. } = &settings().viewer {
 		let (signing, stand_in) = signing(origin, app, seal, addr).await?;
@@ -174,6 +174,10 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 		}));
 		router = router.fallback_service(served);
 	}
+	router = router.layer(dioxus::server::axum::middleware::map_response(async |mut response: dioxus::server::axum::response::Response| {
+		tedi_adapters::home::stamp(response.headers_mut());
+		response
+	}));
 	let listener = tokio::net::TcpListener::bind(addr).await?;
 	tracing::info!("serving the board on {addr}");
 	let mut serving = tokio::task::JoinSet::new(); // a pull's git processes hold up whatever shares its task

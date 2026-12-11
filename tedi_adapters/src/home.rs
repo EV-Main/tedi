@@ -19,6 +19,16 @@ pub enum HomeError {
 	SignedOut(String),
 	#[error("{0}")]
 	Refused(String),
+	/// Most often the home and this tedi a deploy apart: what one sends, the other no longer (or not yet) reads.
+	#[error("{url}/api/{what} answered in a shape this tedi can't read, at `{at}`: {error}\n{}", behind(.theirs.as_deref()))]
+	Unreadable {
+		url: String,
+		what: String,
+		at: String,
+		error: String,
+		/// The home's `tedi-build`; none: it predates naming one.
+		theirs: Option<String>,
+	},
 	#[error("`home` is not a url: {0}")]
 	Url(String),
 	#[error("reading the session at {}", .0.display())]
@@ -28,6 +38,41 @@ impl HomeError {
 	/// Worth another try later, nothing having been decided: out of reach, or signed out.
 	pub fn is_away(&self) -> bool {
 		matches!(self, Self::Unreachable(..) | Self::SignedOut(_))
+	}
+}
+
+/// `<rev> <the commit's unix time>`, given by the flake's build; none: a build no commit was named to (`cargo b`).
+const BUILD: Option<&str> = option_env!("TEDI_BUILD");
+const BUILD_HEADER: &str = "tedi-build";
+
+/// `headers` naming this build, as each answer of a home does: whoever can't read one tells by it which side is behind.
+pub fn stamp(headers: &mut reqwest::header::HeaderMap) {
+	headers.insert(BUILD_HEADER, reqwest::header::HeaderValue::from_static(BUILD.unwrap_or("dev")));
+}
+
+/// Which of the home (its build `theirs`) and this tedi is behind, and what brings it up.
+fn behind(theirs: Option<&str>) -> String {
+	let commit = |build: &str| {
+		let (rev, at) = build.split_once(' ')?;
+		let at = jiff::Timestamp::from_second(at.parse().ok()?).ok()?;
+		Some((rev.to_string(), at))
+	};
+	let told = |build: Option<&str>| match build.and_then(commit) {
+		Some((rev, at)) => format!("{rev} (committed {})", at.strftime("%Y-%m-%d %H:%M UTC")),
+		None => match build {
+			Some("dev") | None => "a dev build".to_string(),
+			Some(named) => format!("`{named}`"), // named by no build of ours
+		},
+	};
+	let (home, here) = (told(theirs), told(BUILD));
+	let Some(theirs) = theirs else {
+		return format!("The home runs a tedi from before homes named their build, this one is {here}: the home is behind, and needs a newer tedi deployed.");
+	};
+	match (commit(theirs), BUILD.and_then(commit)) {
+		(Some((a, _)), Some((b, _))) if a == b => format!("The home and this tedi are both {here}: tedi misreads its own answer, which is a bug."),
+		(Some((_, a)), Some((_, b))) if a < b => format!("The home runs {home}, this one {here}: the home is behind, and needs this tedi or a later one deployed."),
+		(Some(_), Some(_)) => format!("The home runs {home}, this one {here}: this tedi is behind, and needs updating to the home's or a later one."),
+		_ => format!("The home runs {home}, this one {here}: whichever of the two is behind needs updating."),
 	}
 }
 
@@ -113,13 +158,14 @@ impl Home {
 		if !status.is_success() {
 			return Err(HomeError::Refused(format!("{}/api/changes ({status}): {}", self.url, res.text().await.map_err(away)?)));
 		}
+		let theirs = built(res.headers());
 		let mut held = String::new();
 		while let Some(chunk) = res.chunk().await.map_err(away)? {
 			held.push_str(&String::from_utf8_lossy(&chunk));
 			while let Some(end) = held.find("\n\n") {
 				let event: String = held.drain(..end + 2).collect();
 				for data in event.lines().filter_map(|l| l.strip_prefix("data:")) {
-					let told = serde_json::from_str(data.trim()).map_err(|e| HomeError::Refused(format!("{}/api/changes told what this tedi can't read ({e}): {data}", self.url)))?;
+					let told = self.read("changes", data.trim(), &theirs)?;
 					tick(told).await;
 				}
 			}
@@ -151,9 +197,10 @@ impl Home {
 		if status.is_server_error() && res.headers().get(reqwest::header::CONTENT_TYPE).is_none_or(|t| !t.as_bytes().starts_with(b"application/json")) {
 			return Err(away(res.error_for_status().expect_err("a 5xx")));
 		}
+		let theirs = built(res.headers());
 		let body = res.text().await.map_err(away)?;
 		match status.is_success() {
-			true => serde_json::from_str(&body).map_err(|e| HomeError::Refused(format!("{}/api/{what} answered what this tedi can't read ({e}): {body}", self.url))),
+			true => self.read(what, &body, &theirs),
 			false => {
 				let said = serde_json::from_str::<serde_json::Value>(&body)
 					.ok()
@@ -161,6 +208,19 @@ impl Home {
 				Err(HomeError::Refused(said.unwrap_or_else(|| format!("{}/api/{what} ({status}): {body}", self.url))))
 			}
 		}
+	}
+
+	fn read<T: DeserializeOwned>(&self, what: &str, body: &str, theirs: &Option<String>) -> Result<T, HomeError> {
+		serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(body)).map_err(|e| {
+			tracing::debug!("{}/api/{what} answered: {body}", self.url);
+			HomeError::Unreadable {
+				url: self.url.clone(),
+				what: what.to_string(),
+				at: e.path().to_string(),
+				error: e.into_inner().to_string(),
+				theirs: theirs.clone(),
+			}
+		})
 	}
 
 	fn session(&self) -> Result<Option<String>, HomeError> {
@@ -187,6 +247,10 @@ pub enum LoginError {
 	Request(#[from] reqwest::Error),
 	#[error(transparent)]
 	Io(#[from] std::io::Error),
+}
+
+fn built(headers: &reqwest::header::HeaderMap) -> Option<String> {
+	headers.get(BUILD_HEADER).map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
 }
 
 /// What `tedi login` keeps of a sign-in.
