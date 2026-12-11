@@ -298,7 +298,6 @@ pub struct LinkedIssueMeta {
 	/// `None`: not read from Github since it was first stored.
 	pub created: Option<Timestamp>,
 	/// Link to the issue on Github
-	//TODO: I'm pretty sure we can remove this field and just construct it from context when needed
 	link: IssueLink,
 	/// Timestamps of last changes to individual fields.
 	/// Used for sync conflict resolution.

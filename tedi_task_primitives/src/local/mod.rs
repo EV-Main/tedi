@@ -750,7 +750,6 @@ mod local_path {
 
 	/// Find all entries (dirs or files) matching a selector in a directory.
 	#[instrument(skip(reader), fields(parent = %parent.display()))]
-	//TODO!!!!!!: rewrite the entire thing without pointless distinction between SoundEntry::Dir and FoundEntry::File, - just check once when deciding the whether the final one should be nested into /__main__.md and that's it
 	pub(crate) fn find_all_entries_by_selector<R: LocalReader>(reader: &R, parent: &Path, selector: &IssueSelector) -> Result<Vec<FoundEntry>, ReaderError> {
 		let entries = reader.list_dir(parent)?;
 
@@ -1218,12 +1217,6 @@ pub enum LocalError {
 	/// Reader operation failed.
 	#[own]
 	Reader(ReaderError),
-
-	/// Git operation failed (for consensus reads).
-	//TODO: check if it covers cases that ReaderError doesn't when it comes to git operations. If not, we should nuke this and rely on `Io` which already references LocalPathError (which nests ReaderError)
-	#[leaf]
-	#[error("git operation failed: {message}")]
-	GitError { message: String },
 
 	/// Unresolved merge conflict blocks operation.
 	#[own]

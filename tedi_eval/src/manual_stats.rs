@@ -231,7 +231,6 @@ impl Day {
 	}
 
 	fn update_pbs<T: AsRef<Path>>(&self, data_storage_dir: T, date_format: &str) {
-		//TODO!!: fix error with adding extra brackets to ~/.data/personal/manual_stats/.pbs.json
 		fn announce_new_pb<T: std::fmt::Display>(new_value: &T, old_value: Option<&T>, name: &str) {
 			let old_value = match old_value {
 				Some(v) => v.to_string(),
@@ -371,13 +370,7 @@ impl Day {
 		pbs_as_value["streaks"]["__last_date_processed"] = serde_json::Value::from(yd_date);
 
 		let formatted_json = serde_json::to_string_pretty(&pbs_as_value).unwrap();
-		let mut file = OpenOptions::new()
-			.read(true)
-			.write(true)
-			.create(true)
-			.truncate(true) //? what the hell does this do?
-			.open(&pbs_path)
-			.unwrap();
+		let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&pbs_path).unwrap();
 		file.write_all(formatted_json.as_bytes()).unwrap();
 	}
 }
