@@ -207,7 +207,8 @@ fn an_issue_is_created_with_its_viewers_own_grant_in_a_repo_the_board_holds_noth
 		(None, "alice/fresh", "doesn't reach alice"),
 	] {
 		let (status, said) = call(port, "POST", "/api/create", user, Some(json!({ "issue": new_issue(repo) })));
-		assert!(status != 200 && said.contains(why), "{user:?} in {repo}: {said}");
+		assert!(status != 200, "{user:?} in {repo}: {said}");
+		assert!(said.contains(why), "{user:?} in {repo}: {said}");
 	}
 	assert_eq!(ctx.github_calls().iter().filter(|c| c.starts_with("create_issue")).count(), 1);
 }

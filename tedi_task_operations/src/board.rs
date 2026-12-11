@@ -201,122 +201,6 @@ pub async fn edit(link: &Reached<IssueLink>, edits: Vec<FieldEdit>, mode: SyncMo
 	Ok(())
 }
 
-/// `link` moved under the issue `edit.new` names, none: made top-level, from under the one `edit.seen` names: GitHub's
-/// sub-issue link, then the store as GitHub holds it. Refused before anything is written where the move breaks composition.
-async fn set_parent(link: &IssueLink, edit: &FieldEdit, mode: SyncMode) -> Result<()> {
-	fn depth(issue: &Issue) -> usize {
-		1 + issue.children.values().map(depth).max().unwrap_or(0)
-	}
-	let refuse = |why: String| Err(Rejected(why).into());
-	if mode == SyncMode::Offline {
-		return refuse("a parent is set on GitHub, and this runs offline".into());
-	}
-	let repo = link.project();
-	let new = match edit.new.as_str() {
-		"" => None,
-		s => match IssueLink::parse(s) {
-			Some(new) if new.project() == repo => Some(new),
-			Some(new) => return refuse(format!("{new} is of another repo: a sub-issue is stored under its parent, in its repo")),
-			None => return refuse(format!("{s:?} is no issue's URL")),
-		},
-	};
-	if let Some(new) = &new
-		&& Local::stored_prs(repo)?.contains_key(&new.number())
-	{
-		return refuse(format!("{new} is a pull request, which owns no issues"));
-	}
-	let mut trees = vec![stored(&root(link)?).await?];
-	if let Some(new) = &new
-		&& root(new)? != root(link)?
-	{
-		trees.push(stored(&root(new)?).await?);
-	}
-	pull_issues(&mut trees, MergeMode::Normal).await?;
-
-	let child = stored(link).await?;
-	let now = Field::Parent.read(&child);
-	if now == edit.new {
-		return Ok(());
-	}
-	if now != edit.seen {
-		let clash = Clash {
-			node: link.clone(),
-			field: Field::Parent,
-			consensus: Some(edit.seen.clone()),
-			local: edit.new.clone(),
-			remote: now,
-		};
-		return Err(Conflict {
-			link: link.clone(),
-			clashes: vec![clash],
-			files: Vec::new(),
-		}
-		.into());
-	}
-	let under = match &new {
-		None => IssueIndex::repo_only(repo),
-		Some(new) => stored_index(new)?,
-	};
-	if under.index().contains(&IssueSelector::GitId(link.number())) {
-		return refuse(format!("{} sits under {link}: it would own itself", edit.new));
-	}
-	if under.index().len() + depth(&child) > MAX_INDEX_DEPTH {
-		return refuse(format!("under {}, {link}'s tree would nest deeper than {MAX_INDEX_DEPTH} issues", edit.new));
-	}
-	let mut moved = child.clone();
-	rehome(&mut moved, under);
-	let adopted = |mut tree: Issue| {
-		let path: Vec<u64> = under.git_num_path().expect("stored issues are numbered").into_iter().skip(1).collect();
-		let parent = tree.get_mut(&path).expect("read off this tree");
-		parent.children.insert(IssueSelector::GitId(link.number()), moved.clone());
-		tree
-	};
-	let joined = match &new {
-		Some(new) => adopted(stored(&root(new)?).await?),
-		None => moved.clone(),
-	};
-	if let Err(e) = joined.check_edit() {
-		return refuse(e.to_string());
-	}
-
-	let gh = crate::github::client::get()?;
-	let id = gh.fetch_issue(repo, link.number()).await?.id;
-	if let Some(was) = IssueLink::parse(&now) {
-		gh.remove_sub_issue(repo, was.number(), id).await?;
-	}
-	if let Some(new) = &new {
-		gh.add_sub_issue(repo, new.number(), id).await?;
-	}
-
-	let store = lock_store().await?;
-	match child.identity.parent_index.index().is_empty() {
-		true => {
-			let file = Local::find_by_number(repo, link.number(), FsReader).expect("loaded above");
-			match file.file_name().is_some_and(|f| f.to_string_lossy().starts_with(Local::MAIN_ISSUE_FILENAME)) {
-				true => std::fs::remove_dir_all(file.parent().expect("a main file sits in its issue's dir"))?,
-				false => std::fs::remove_file(&file)?,
-			}
-		}
-		false => {
-			let tree = stored(&root(link)?).await?;
-			let mut left = tree.clone();
-			let lineage = child.lineage()?;
-			left.get_mut(&lineage[1..]).expect("read off this tree").children.remove(&IssueSelector::GitId(link.number()));
-			<Issue as Sink<LocalFs>>::sink(&mut left, Some(&tree)).await?;
-		}
-	}
-	match &new {
-		Some(new) => {
-			let tree = stored(&root(new)?).await?;
-			<Issue as Sink<LocalFs>>::sink(&mut adopted(tree.clone()), Some(&tree)).await?;
-		}
-		None => _ = <Issue as Sink<LocalFs>>::sink(&mut moved, None).await?,
-	}
-	<Issue as Sink<Consensus>>::sink(&mut moved, None).await?;
-	drop(store);
-	Ok(())
-}
-
 /// A new issue of `repo` holding `contents`, created as a `- [ ] task` line is: alone, or under `parent`'s tree, then put
 /// in `milestones`. GitHub decides whoever acts may create there; whatever else would refuse it does so before anything is written.
 pub async fn create(repo: RepoInfo, contents: IssueContents, parent: Option<&IssueLink>, milestones: &[Reached<MilestoneLink>], mode: SyncMode) -> Result<IssueLink> {
@@ -606,6 +490,122 @@ impl<'a> Reading<'a> {
 		}
 		Part::Ranks(rank(&tasks, &blocks).ranks)
 	}
+}
+
+/// `link` moved under the issue `edit.new` names, none: made top-level, from under the one `edit.seen` names: GitHub's
+/// sub-issue link, then the store as GitHub holds it. Refused before anything is written where the move breaks composition.
+async fn set_parent(link: &IssueLink, edit: &FieldEdit, mode: SyncMode) -> Result<()> {
+	fn depth(issue: &Issue) -> usize {
+		1 + issue.children.values().map(depth).max().unwrap_or(0)
+	}
+	let refuse = |why: String| Err(Rejected(why).into());
+	if mode == SyncMode::Offline {
+		return refuse("a parent is set on GitHub, and this runs offline".into());
+	}
+	let repo = link.project();
+	let new = match edit.new.as_str() {
+		"" => None,
+		s => match IssueLink::parse(s) {
+			Some(new) if new.project() == repo => Some(new),
+			Some(new) => return refuse(format!("{new} is of another repo: a sub-issue is stored under its parent, in its repo")),
+			None => return refuse(format!("{s:?} is no issue's URL")),
+		},
+	};
+	if let Some(new) = &new
+		&& Local::stored_prs(repo)?.contains_key(&new.number())
+	{
+		return refuse(format!("{new} is a pull request, which owns no issues"));
+	}
+	let mut trees = vec![stored(&root(link)?).await?];
+	if let Some(new) = &new
+		&& root(new)? != root(link)?
+	{
+		trees.push(stored(&root(new)?).await?);
+	}
+	pull_issues(&mut trees, MergeMode::Normal).await?;
+
+	let child = stored(link).await?;
+	let now = Field::Parent.read(&child);
+	if now == edit.new {
+		return Ok(());
+	}
+	if now != edit.seen {
+		let clash = Clash {
+			node: link.clone(),
+			field: Field::Parent,
+			consensus: Some(edit.seen.clone()),
+			local: edit.new.clone(),
+			remote: now,
+		};
+		return Err(Conflict {
+			link: link.clone(),
+			clashes: vec![clash],
+			files: Vec::new(),
+		}
+		.into());
+	}
+	let under = match &new {
+		None => IssueIndex::repo_only(repo),
+		Some(new) => stored_index(new)?,
+	};
+	if under.index().contains(&IssueSelector::GitId(link.number())) {
+		return refuse(format!("{} sits under {link}: it would own itself", edit.new));
+	}
+	if under.index().len() + depth(&child) > MAX_INDEX_DEPTH {
+		return refuse(format!("under {}, {link}'s tree would nest deeper than {MAX_INDEX_DEPTH} issues", edit.new));
+	}
+	let mut moved = child.clone();
+	rehome(&mut moved, under);
+	let adopted = |mut tree: Issue| {
+		let path: Vec<u64> = under.git_num_path().expect("stored issues are numbered").into_iter().skip(1).collect();
+		let parent = tree.get_mut(&path).expect("read off this tree");
+		parent.children.insert(IssueSelector::GitId(link.number()), moved.clone());
+		tree
+	};
+	let joined = match &new {
+		Some(new) => adopted(stored(&root(new)?).await?),
+		None => moved.clone(),
+	};
+	if let Err(e) = joined.check_edit() {
+		return refuse(e.to_string());
+	}
+
+	let gh = crate::github::client::get()?;
+	let id = gh.fetch_issue(repo, link.number()).await?.id;
+	if let Some(was) = IssueLink::parse(&now) {
+		gh.remove_sub_issue(repo, was.number(), id).await?;
+	}
+	if let Some(new) = &new {
+		gh.add_sub_issue(repo, new.number(), id).await?;
+	}
+
+	let store = lock_store().await?;
+	match child.identity.parent_index.index().is_empty() {
+		true => {
+			let file = Local::find_by_number(repo, link.number(), FsReader).expect("loaded above");
+			match file.file_name().is_some_and(|f| f.to_string_lossy().starts_with(Local::MAIN_ISSUE_FILENAME)) {
+				true => std::fs::remove_dir_all(file.parent().expect("a main file sits in its issue's dir"))?,
+				false => std::fs::remove_file(&file)?,
+			}
+		}
+		false => {
+			let tree = stored(&root(link)?).await?;
+			let mut left = tree.clone();
+			let lineage = child.lineage()?;
+			left.get_mut(&lineage[1..]).expect("read off this tree").children.remove(&IssueSelector::GitId(link.number()));
+			<Issue as Sink<LocalFs>>::sink(&mut left, Some(&tree)).await?;
+		}
+	}
+	match &new {
+		Some(new) => {
+			let tree = stored(&root(new)?).await?;
+			<Issue as Sink<LocalFs>>::sink(&mut adopted(tree.clone()), Some(&tree)).await?;
+		}
+		None => _ = <Issue as Sink<LocalFs>>::sink(&mut moved, None).await?,
+	}
+	<Issue as Sink<Consensus>>::sink(&mut moved, None).await?;
+	drop(store);
+	Ok(())
 }
 
 struct Open {

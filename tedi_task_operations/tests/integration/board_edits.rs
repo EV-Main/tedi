@@ -1,6 +1,8 @@
 //! What the board's issue tab edits past an issue's own fields: the milestones it sits in, its comments, a pull
 //! request's reviewers.
 
+use std::path::Path;
+
 use serde_json::json;
 use tedi_core::PrState;
 
@@ -317,7 +319,7 @@ fn card(port: u16, n: u64) -> serde_json::Value {
 
 /// Each file `o/r` stores, its parents' dirs before it.
 fn files(ctx: &TestContext) -> String {
-	fn walk(dir: &std::path::Path, at: &str, out: &mut Vec<String>) {
+	fn walk(dir: &Path, at: &str, out: &mut Vec<String>) {
 		for entry in std::fs::read_dir(dir).unwrap() {
 			let entry = entry.unwrap();
 			let name = format!("{at}{}", entry.file_name().to_string_lossy());

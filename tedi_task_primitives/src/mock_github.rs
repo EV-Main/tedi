@@ -39,6 +39,9 @@ const ENV_MOCK_CALL_LOG: &str = "tedi_MOCK_CALL_LOG";
 const FIRST_ISSUE_ID: u64 = 1000;
 const FIRST_COMMENT_ID: u64 = 5000;
 
+/// An issue, by its repo and number.
+type Node = (RepoKey, u64);
+
 /// Someone the mock's GitHub knows, by the user token it is acted with.
 pub struct MockPerson {
 	pub id: u64,
@@ -984,9 +987,6 @@ struct MockToken {
 	/// `owner/repo`s.
 	repos: Vec<String>,
 }
-
-/// An issue, by its repo and number.
-type Node = (RepoKey, u64);
 
 /// `blocked` is blocked by `blocker`, linked at `at`.
 #[derive(Clone, Debug)]
