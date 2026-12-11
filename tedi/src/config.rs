@@ -34,6 +34,10 @@ pub struct AppConfig {
 	/// The GitHub App's OAuth client, which people sign in to a gated `tedi web` with.
 	#[settings(skip)]
 	pub github_app_client: Option<AppClient>,
+	/// The GitHub ids that may open another's board on a gated `tedi web` (`tedi web --profile`); anyone may open their own.
+	#[settings(skip)]
+	#[serde(default)] // nobody acts as another
+	pub act_as: Vec<u64>,
 	#[settings(skip)]
 	#[serde(default)]
 	pub yes: bool,
@@ -56,7 +60,7 @@ impl AppConfig {
 				"both `board` and `home` are set: an instance holds its workflows, or asks the one that does"
 			)),
 			(Some(board), None) => Ok(States::Here(board.clone())),
-			(None, Some(home)) => Ok(States::Home(Home::new(home, session_file()))),
+			(None, Some(home)) => Ok(States::Home(Home::new(home, session_file(), None))),
 			(None, None) => Ok(States::Nowhere),
 		}
 	}

@@ -10,15 +10,15 @@ use serde_json::{Value, json};
 
 use crate::{
 	common::{Seed, TestContext, parse_virtual},
-	web::{BOARD, GATED, SECRET, call, confirm_tool, deliver, serve, sign_out},
+	web::{BOARD, GATED, SECRET, call, confirm_tool, deliver, serve, sign_out, viewer_file},
 };
 
 const TEAM: &str = "https://github.com/o/r/issues/1";
 const PRIVATE: &str = "https://github.com/alice/priv/issues/1";
 
 /// Those that name an issue, a repo or a milestone: refused outright, not answered emptily.
-const REFUSED: [&str; 11] = [
-	"/api/edit", "/api/move", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve", "/api/reset", "/api/create", "/api/repo",
+const REFUSED: [&str; 12] = [
+	"/api/edit", "/api/move", "/api/states", "/api/milestone", "/api/thread", "/api/comment", "/api/review", "/api/conflict", "/api/resolve", "/api/reset", "/api/create", "/api/repo",
 ];
 
 /// Sends ticks that say nothing, for as long as it is listened to.
@@ -99,6 +99,7 @@ fn attempts() -> Vec<(&'static str, &'static str, Option<Value>)> {
 			Some(json!({ "link": link, "edits": [{ "field": "title", "seen": "Secret plan", "new": "x" }] })),
 		),
 		("POST", "/api/move", Some(json!({ "link": link, "workflow": "kanban", "to": "selected", "seen": null }))),
+		("POST", "/api/states", Some(json!({ "repos": ["alice/priv"] }))),
 		("POST", "/api/milestone", Some(json!({ "link": link, "repo": "alice/priv", "seen": null, "new": null }))),
 		(
 			"POST",
@@ -392,23 +393,7 @@ fn a_tool_signed_in_through_the_browser_acts_as_its_viewer() {
 	let move_it = || tool.run(&["--mock", "move", TEAM, "kanban/selected"]);
 	let out = move_it();
 	assert!(out.stderr.contains("tedi login"), "signed out, it is told how to sign in: {}", out.stderr);
-
-	let opened = tool.xdg.inner.root.join("opened");
-	let bin = tool.xdg.inner.root.join("bin");
-	std::fs::create_dir(&bin).unwrap();
-	std::fs::write(bin.join("xdg-open"), format!("#!/bin/sh\nprintf %s \"$1\" > {0}.new && mv {0}.new {0}\n", opened.display())).unwrap();
-	std::fs::set_permissions(bin.join("xdg-open"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-	let mut cmd = std::process::Command::new(crate::common::get_binary_path());
-	cmd.args(["--mock", "login"]).envs(crate::common::BINARY_ENV).envs(tool.xdg.env_vars());
-	cmd.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
-	let mut login = cmd.spawn().unwrap();
-	let since = Instant::now();
-	while !opened.exists() {
-		assert!(since.elapsed() < Duration::from_secs(30), "no browser was opened");
-		std::thread::sleep(Duration::from_millis(20));
-	}
-	confirm_tool(port, "alice", &std::fs::read_to_string(&opened).unwrap());
-	assert!(login.wait().unwrap().success());
+	log_in(&tool, port, "alice");
 
 	let out = move_it();
 	assert!(out.status.success(), "{}", out.stderr);
@@ -419,4 +404,96 @@ fn a_tool_signed_in_through_the_browser_acts_as_its_viewer() {
 		.find(|c| c["title"] == "Team task")
 		.expect("Team task is stored");
 	assert_eq!((&card["states"]["kanban"], &card["assignees"]), (&json!("selected"), &json!(["alice"])), "moved as alice");
+}
+
+/// `tool`, whose config names the board at `port` its home, signed in there as `login`: `tedi login`, through the browser.
+fn log_in(tool: &TestContext, port: u16, login: &str) {
+	let opened = tool.xdg.inner.root.join("opened");
+	let bin = tool.xdg.inner.root.join("bin");
+	std::fs::create_dir(&bin).unwrap();
+	std::fs::write(bin.join("xdg-open"), format!("#!/bin/sh\nprintf %s \"$1\" > {0}.new && mv {0}.new {0}\n", opened.display())).unwrap();
+	std::fs::set_permissions(bin.join("xdg-open"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+	let mut cmd = std::process::Command::new(crate::common::get_binary_path());
+	cmd.args(["--mock", "login"]).envs(crate::common::BINARY_ENV).envs(tool.xdg.env_vars());
+	cmd.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+	let mut login_cmd = cmd.spawn().unwrap();
+	let since = Instant::now();
+	while !opened.exists() {
+		assert!(since.elapsed() < Duration::from_secs(30), "no browser was opened");
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	confirm_tool(port, login, &std::fs::read_to_string(&opened).unwrap());
+	assert!(login_cmd.wait().unwrap().success());
+	std::fs::remove_file(opened).unwrap();
+}
+
+/// A dev board's store, sharing `ctx`'s GitHub, signed in to the board at `port` as `login`; its config the team's board.
+fn dev_of(ctx: &TestContext, port: u16, login: &str) -> TestContext {
+	let mut dev = TestContext::build();
+	dev.mock_state_path = ctx.mock_state_path.clone();
+	dev.xdg
+		.write_config("config.toml", &format!("github_token = \"test_token\"\nhome = \"http://127.0.0.1:{port}\"\n"));
+	log_in(&dev, port, login);
+	std::fs::remove_file(dev.xdg.config_dir().join("config.toml")).unwrap();
+	dev
+}
+
+/// `dev` opening `profile` of the board at `port`, refused: why.
+fn refused_profile(dev: &TestContext, port: u16, profile: &str) -> String {
+	std::fs::write(dev.xdg.inner.root.join("config/tedi.toml"), format!("github_token = \"test_token\"\n{BOARD}")).unwrap();
+	let out = dev.run(&["--mock", "web", "--addr", "127.0.0.1:0", "--home", &format!("http://127.0.0.1:{port}"), "--profile", profile]);
+	assert!(!out.status.success(), "{profile} is opened: {}", out.stderr);
+	out.stderr
+}
+
+#[test]
+fn a_board_opened_as_a_profile_is_theirs_and_lands_on_its_home() {
+	let ctx = TestContext::build();
+	seed(&ctx);
+	let config = format!("act_as = [{}]\n{}", crate::common::github_id("alice"), config());
+	let (_server, port) = serve(&ctx, &config, GATED);
+	until("carol reaches alice's", || board(port, "carol").contains("Secret plan"));
+	board(port, "bob");
+	let home = format!("http://127.0.0.1:{port}");
+
+	let dev = dev_of(&ctx, port, "alice");
+	let (_dev, dev_port) = serve(&dev, &format!("github_token = \"test_token\"\n{BOARD}"), &["--home", &home, "--profile", "github:carol"]);
+	let dev_board = || call(dev_port, "POST", "/api/board", None, Some(json!({ "first": [] }))).1;
+	until("carol's reach is pulled with the dev board's own GitHub", || dev_board().contains("Secret plan"));
+	assert!(!dev_board().contains("Team task"), "carol's reach alone, never alice's");
+	let setup: Value = serde_json::from_str(&call(dev_port, "GET", "/api/setup", None, None).1).unwrap();
+	assert_eq!((&setup["me"], &setup["viewer"]), (&json!("carol"), &json!(crate::common::github_id("carol").to_string())));
+
+	assert_eq!(call(dev_port, "POST", "/api/library/edit", None, Some(json!({ "edit": "NewWorkspace" }))).0, 200);
+	let library = std::fs::read_to_string(ctx.xdg.data_dir().join("web").join(viewer_file("carol"))).unwrap();
+	assert!(library.contains("ws 2"), "the library edited is carol's on the home: {library}");
+	assert!(!dev.xdg.data_dir().join("web").join(viewer_file("carol")).exists(), "nor is any kept on the dev board");
+
+	let moved = call(
+		dev_port,
+		"POST",
+		"/api/move",
+		None,
+		Some(json!({ "link": PRIVATE, "workflow": "kanban", "to": "selected", "seen": null })),
+	);
+	assert_eq!(moved, (200, "\"Landed\"".into()));
+	let states = std::fs::read_to_string(ctx.xdg.data_dir().join("issues/alice/priv/.states.json")).unwrap();
+	assert!(states.contains("selected"), "{states}");
+	until("the home's state, and the edit its hook made as alice, show on the dev board", || {
+		dev_board()
+			.lines()
+			.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Read"]["cards"].as_array().cloned().unwrap_or_default())
+			.any(|c| c["title"] == "Secret plan" && c["states"]["kanban"] == "selected" && c["assignees"] == json!(["alice"]))
+	});
+
+	let bob = dev_of(&ctx, port, "bob");
+	assert!(refused_profile(&bob, port, "github:carol").contains("`act_as` lets alice"), "bob is no one `act_as` names");
+	serve(&bob, &format!("github_token = \"test_token\"\n{BOARD}"), &["--home", &home, "--profile", "github:bob"]); // his own, he opens
+
+	assert!(refused_profile(&dev, port, "github:nobody").contains("nobody here signed in as nobody"));
+	std::fs::write(ctx.xdg.data_dir().join("web/accounts/999.json"), json!({ "login": "carol", "scopes": {} }).to_string()).unwrap();
+	assert!(
+		refused_profile(&dev, port, "github:carol").contains("2 accounts here last signed in as carol"),
+		"a renamed login names nobody"
+	);
 }

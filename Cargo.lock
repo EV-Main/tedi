@@ -8685,6 +8685,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "strum",
+ "tedi_adapters",
  "tedi_core",
  "tedi_script",
  "tedi_task_operations",

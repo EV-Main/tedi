@@ -45,6 +45,7 @@ server = [
     "dep:dioxus-server",
     "dep:futures",
     "dep:tedi_task_operations",
+    "dep:tedi_adapters",
     "dep:tokio",
     "dep:tokio-stream",
     "dep:color-eyre",
@@ -79,6 +80,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 strum.workspace = true
+tedi_adapters = { workspace = true, optional = true }
 tedi_core.workspace = true
 tedi_script = { workspace = true, optional = true }
 tedi_task_operations = { workspace = true, optional = true }

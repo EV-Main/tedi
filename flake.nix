@@ -139,6 +139,7 @@
           teamBoard = pkgs.lib.recursiveUpdate (builtins.fromTOML (builtins.readFile ./board.toml)) {
             board.source = { repo = "EV-Main/tedi"; path = "board.toml"; branch = "main"; };
           };
+          teamOrigin = "https://evinvest.ltd/team/tasks";
           # The team instance, at evinvest.ltd/team/tasks: its own store on the volume, git-initialized on first boot.
           board = pkgs.writeShellApplication {
             name = "tedi-board";
@@ -151,7 +152,7 @@
                 git -C "$issues" config user.name "tedi web"
                 git -C "$issues" config user.email "tedi-web@localhost"
               fi
-              exec tedi web --addr 0.0.0.0:7341 --public ${webBundle "team/tasks"} --pull-every 10m --origin https://evinvest.ltd/team/tasks --seal-key /secrets/ACCOUNTS_SEAL_KEY
+              exec tedi web --addr 0.0.0.0:7341 --public ${webBundle "team/tasks"} --pull-every 10m --origin ${teamOrigin} --seal-key /secrets/ACCOUNTS_SEAL_KEY
             '';
           };
           containerStd = v_flakes.container.implement {
@@ -175,6 +176,7 @@
               settings = {
                 pkg = pname;
                 values = teamBoard // {
+                  act_as = [ 91695523 ]; # valeratrades, opening anyone's board from `nix run .#dev -- --profile`
                   github_app = {
                     id.file = "/secrets/GITHUB_APP_ID";
                     private_key.file = "/secrets/GITHUB_APP_PRIVATE_KEY";
@@ -201,17 +203,33 @@
           containers = pkgs.lib.mapAttrs (_: c: c // { contract = c.contract // deploy; }) containerStd.containers;
 
           # The team board over this machine's store, on localhost:$PORT: the client hot-reloads, the server restarts on its sources.
+          # `-- --profile github:<login>`: that account's board on the team instance instead, over a store of its own.
           apps.dev = {
             type = "app";
             program = "${pkgs.writeShellScriptBin "tedi-dev" ''
               set -euo pipefail
               export PORT=59752
               [ -f tedi_web/Dioxus.toml ] || { echo "run from the tedi checkout" >&2; exit 1; }
+              export WEB_ARGS=""
+              case "$*" in
+                "") ;;
+                "--profile "*)
+                  profile="$2"
+                  export XDG_DATA_HOME="''${XDG_DATA_HOME:-$HOME/.local/share}/tedi-dev/$profile"
+                  issues="$XDG_DATA_HOME/tedi/issues"
+                  if [ ! -d "$issues/.git" ]; then
+                    mkdir -p "$issues"
+                    ${pkgs.git}/bin/git -C "$issues" init -q
+                  fi
+                  WEB_ARGS="--home ${teamOrigin} --profile $profile"
+                  ;;
+                *) echo "usage: nix run .#dev [-- --profile github:<login>]" >&2; exit 1 ;;
+              esac
               exec nix develop -c bash -c '
                 trap "kill 0" EXIT
                 ${pkgs.watchexec}/bin/watchexec --restart --exts rs,toml --ignore "tedi_web/src/ui/**" -- \
                   cargo run -q --color always -p tedi -- --config ${(pkgs.formats.toml { }).generate "tedi-dev.toml" (teamBoard // { github_token.env = "GITHUB_KEY"; })} \
-                  web --addr 127.0.0.1:7341 2>&1 \
+                  web --addr 127.0.0.1:7341 $WEB_ARGS 2>&1 \
                   | (trap "" TERM; exec sed -u "s/$/\r/") & # dx holds the tty raw; sed outlives the server, which would otherwise die on its closed pipe
                 cd tedi_web && dx serve --platform web --port "$PORT" --open false
               '
@@ -236,6 +254,7 @@
               Commands:
                 nix develop                    dev shell (rust nightly, pre-commit, generated configs)
                 nix run .#dev                  the team board over your store on localhost, reloading as you edit
+                nix run .#dev -- --profile github:<login>   that account's board on the team instance, edits landing there
                 nix run .#e2e                  the board's specs, in a headless browser over a seeded store
                 nix run .#figma                every page of the board into Figma, at each breakpoint
                 nix run .#publish -- patch     tag the next vX.Y.Z and push it: CI releases the binaries and the image

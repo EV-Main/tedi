@@ -40,7 +40,7 @@ const PRS_A_PART: usize = 25;
 /// Every issue in the store within `reach`, one card per node, and every pull request, ranked over their
 /// `blocked by` links; each placed in every one of `trees`.
 pub async fn load(reach: &Reach, trees: &Trees) -> Result<Board> {
-	let reading = Reading::begin(trees)?;
+	let reading = Reading::begin(trees, |repo| Ok(Local::load_states(repo)?))?;
 	let mut board = Board::default();
 	board.extend([reading.head(reach)]);
 	for (unit, _) in reading.units(reach) {
@@ -308,8 +308,8 @@ pub struct Reading<'a> {
 	open: Mutex<HashMap<String, Open>>,
 }
 impl<'a> Reading<'a> {
-	/// All of it: what a caller gets of it is what their reach asks for.
-	pub fn begin(trees: &'a Trees) -> Result<Self> {
+	/// All of it: what a caller gets of it is what their reach asks for. Each repo's states are `held`'s.
+	pub fn begin(trees: &'a Trees, mut held: impl FnMut(RepoInfo) -> Result<States>) -> Result<Self> {
 		struct Tree {
 			roots: Vec<PathBuf>,
 			bytes: u64,
@@ -368,7 +368,7 @@ impl<'a> Reading<'a> {
 		let (mut metas, mut states) = (HashMap::new(), HashMap::new());
 		for unit in &units {
 			if let Entry::Vacant(e) = states.entry(unit.repo) {
-				e.insert(Local::load_states(unit.repo)?);
+				e.insert(held(unit.repo)?);
 				metas.insert(unit.repo, Arc::new(Local::load_project_meta(unit.repo)));
 			}
 		}

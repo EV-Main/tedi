@@ -16,12 +16,15 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tedi_task_operations::{
 	RepoInfo,
-	github::{self, RepoHead, client::Actor},
+	github::{
+		self, RepoHead,
+		client::{self, Actor},
+	},
 	reach::Reach,
 };
 use tokio::sync::Mutex;
 
-use super::{Viewer, settings, signed};
+use super::{Viewer, settings};
 use crate::api::{self, Outcome, Stored};
 
 /// Who signs in: whoever GitHub proves, by their GitHub id, the grant they bring kept.
@@ -71,10 +74,16 @@ impl acc::Directory for Directory {
 }
 
 pub async fn account(headers: &HeaderMap) -> Result<api::Account> {
-	let view = signing()?.view(headers).await?;
-	let account = match signed(headers).await? {
-		Some(key) => read(&key)?.unwrap_or_default(), // not pulled yet: it reaches nothing of its own
-		None => Account::default(),
+	if let Viewer::Profile(home) = &settings().viewer {
+		return Ok(home.get("account").await?);
+	}
+	let (view, account) = match signed(headers).await? {
+		Some(Signed { subject, actor }) if subject != actor => (
+			ev_lib::accounts::AccountView::SignedIn(acc::Directory::view(signing()?.directory(), &subject).await?),
+			read(&subject)?.expect("named by `people`"),
+		),
+		Some(Signed { subject, .. }) => (signing()?.view(headers).await?, read(&subject)?.unwrap_or_default()), // not pulled yet: it reaches nothing of its own
+		None => (signing()?.view(headers).await?, Account::default()),
 	};
 	Ok(api::Account {
 		view,
@@ -83,11 +92,62 @@ pub async fn account(headers: &HeaderMap) -> Result<api::Account> {
 			.iter()
 			.map(|(scope, s)| Stored {
 				scope: scope.clone(),
-				repos: s.listed.len(),
+				repos: s.listed.clone(),
 				outcome: s.outcome.clone(),
 			})
 			.collect(),
 	})
+}
+
+/// Who a request is: whose board it is (`subject`: their reach and library) and who signed in (`actor`, whose grant acts on
+/// GitHub). The same, unless `Tedi-Profile` names another (`github:<login>`) whom `act_as` lets the actor act as.
+pub(super) struct Signed {
+	pub(super) subject: String,
+	actor: String,
+}
+
+pub(super) async fn signed(headers: &HeaderMap) -> Result<Option<Signed>> {
+	let profile = match headers.get("tedi-profile") {
+		Some(p) => Some(p.to_str().map_err(|_| eyre!("a profile is `github:<login>`"))?),
+		None => None,
+	};
+	let Some(actor) = signing()?.signed(headers).await? else {
+		if let Some(profile) = profile {
+			bail!("sign in to act as {profile}");
+		}
+		return Ok(None);
+	};
+	let Some(profile) = profile else { return Ok(Some(Signed { subject: actor.clone(), actor })) };
+	let login = profile.strip_prefix("github:").ok_or_else(|| eyre!("a profile is `github:<login>`, not {profile}"))?;
+	let people = people()?;
+	let named: Vec<&String> = people.iter().filter(|(_, l)| l.eq_ignore_ascii_case(login)).map(|(key, _)| key).collect();
+	let subject = match named.as_slice() {
+		[one] => (*one).clone(),
+		[] => bail!("nobody here signed in as {login}"),
+		_ => bail!(
+			"{} accounts here last signed in as {login}, one renamed since: which is {login} is unknown until each is pulled",
+			named.len()
+		),
+	};
+	if subject == actor {
+		return Ok(Some(Signed { subject, actor }));
+	}
+	let Viewer::GitHub { act_as, .. } = &settings().viewer else {
+		unreachable!("signed in on a gated instance alone")
+	};
+	if !act_as.iter().any(|id| id.to_string() == actor) {
+		let may: Vec<String> = act_as
+			.iter()
+			.map(|id| people.get(&id.to_string()).map_or_else(|| id.to_string(), |l| format!("{l} ({id})")))
+			.collect();
+		match may.is_empty() {
+			true => bail!("you may not act as {login}: nobody here may act as another"),
+			false => bail!("you may not act as {login}: `act_as` lets {} alone", may.join(", ")),
+		}
+	}
+	let route = dioxus_fullstack::FullstackContext::current().map(|c| c.parts_mut().uri.path().to_owned());
+	tracing::info!(actor, subject, ?route, "acting as another");
+	Ok(Some(Signed { subject, actor }))
 }
 
 /// A viewer's GitHub, as their grant lets one act.
@@ -107,39 +167,62 @@ async fn connected(key: &str, fresh: bool) -> Result<Option<Connected>> {
 	}
 }
 
-/// A request's viewer.
+/// A request's viewer: whose board it is, acted on as whoever signed in.
 pub(super) struct Caller {
 	pub(super) reach: Reach,
-	/// `None`: the instance itself, ungated.
+	/// `None`: the instance itself.
 	actor: Option<Actor>,
-	/// Those their own grant acts on, lowercased.
+	/// Those the actor's own grant acts on, lowercased.
 	owners: BTreeSet<String>,
+	/// The subject's GitHub login: whom `@me` names.
+	pub(super) me: Option<String>,
 }
 impl Caller {
 	pub(super) async fn of(headers: &HeaderMap) -> Result<Self> {
-		if let Viewer::Operator { .. } = &settings().viewer {
-			return Ok(Self {
-				reach: Reach::All,
-				actor: None,
-				owners: BTreeSet::new(),
-			});
+		match &settings().viewer {
+			Viewer::Operator { .. } =>
+				return Ok(Self {
+					reach: Reach::All,
+					actor: None,
+					owners: BTreeSet::new(),
+					me: client::login(),
+				}),
+			Viewer::Profile(_) => {
+				let held = super::profile::held();
+				return Ok(Self {
+					reach: Reach::Of(held.reach.clone()),
+					actor: None,
+					owners: BTreeSet::new(),
+					me: held.me.clone(),
+				});
+			}
+			Viewer::GitHub { .. } => {}
 		}
 		let nobody = || -> Result<Self> {
 			Ok(Self {
 				reach: Reach::Of(BTreeSet::new()),
 				actor: Some(Actor::try_new(None, &BTreeMap::new())?),
 				owners: BTreeSet::new(),
+				me: None,
 			})
 		};
-		let Some(key) = signed(headers).await? else { return nobody() };
-		let Some(connected) = connected(&key, false).await? else {
+		let Some(Signed { subject, actor }) = signed(headers).await? else { return nobody() };
+		let Some(connected) = connected(&actor, false).await? else {
 			return nobody(); // what an earlier grant listed is no longer theirs
 		};
-		let account = read(&key)?.unwrap_or_default(); // not pulled yet: it reaches nothing of its own
+		let own = read(&actor)?.unwrap_or_default(); // not pulled yet: it reaches nothing of its own
+		let (reach, me) = match subject == actor {
+			true => (own.reach(), Some(connected.login.clone())),
+			false => {
+				let theirs = read(&subject)?.expect("named by `people`");
+				(theirs.reach(), theirs.login)
+			}
+		};
 		Ok(Self {
-			reach: account.reach(),
-			actor: Some(account.actor(&connected)?),
-			owners: account.scopes.keys().cloned().collect(),
+			reach,
+			actor: Some(own.actor(&connected)?),
+			owners: own.scopes.keys().cloned().collect(),
+			me,
 		})
 	}
 
@@ -296,6 +379,7 @@ pub(super) fn signing() -> Result<&'static super::Signing> {
 	match &settings().viewer {
 		Viewer::GitHub { .. } => Ok(super::SIGNING.get().expect("set by `serve` before the router exists")),
 		Viewer::Operator { .. } => bail!("this instance is ungated: it acts as its operator, who reaches all of it"),
+		Viewer::Profile(_) => bail!("this instance shows a profile of its home, whose accounts are the home's"),
 	}
 }
 
