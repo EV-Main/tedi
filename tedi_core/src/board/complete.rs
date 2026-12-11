@@ -58,9 +58,9 @@ impl Offers {
 			.map(|facet| {
 				let mut values = counted.remove(&facet).unwrap_or_default();
 				for value in offered.remove(&facet).expect("offered for each facet") {
-					if !values.contains_key(&value) {
-						let n = count(facet, &value);
-						values.insert(value, n);
+					if let std::collections::btree_map::Entry::Vacant(at) = values.entry(value) {
+						let n = count(facet, at.key());
+						at.insert(n);
 					}
 				}
 				let mut values: Vec<(String, usize)> = values.into_iter().filter(|(v, _)| !v.contains(char::is_whitespace)).collect(); // a word ends at a space
@@ -112,7 +112,7 @@ impl Offers {
 				Err(_) => pick(word, self.bare_labels(), true),
 			},
 		};
-		(!offers.is_empty()).then(|| Completion { at: from..end, offers })
+		(!offers.is_empty()).then_some(Completion { at: from..end, offers })
 	}
 
 	fn bare_labels(&self) -> impl Iterator<Item = (String, Offer)> {
