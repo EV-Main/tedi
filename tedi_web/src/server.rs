@@ -830,6 +830,7 @@ async fn signing(origin: &str, app: &SignIn, seal: &Path, addr: SocketAddr) -> R
 			providers: acc::Providers { github: Some(github), google: None },
 			cookies: "tedi",
 			session_ttl: SESSION,
+			brand: "tedi",
 		},
 		directory,
 		store,
