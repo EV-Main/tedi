@@ -42,9 +42,9 @@ const hold = (page: Page) =>
     const pieces = (what: "client" | "board", body: Uint8Array) => {
       if (what === "client") return Array.from({ length: 8 }, (_, i) => body.slice(Math.floor((i * body.length) / 8), Math.floor(((i + 1) * body.length) / 8)));
       const all = new TextDecoder().decode(body).trim().split("\n").map((line) => JSON.parse(line));
-      const heavy = (window as never as { heavy?: string }).heavy && all.findLast((l) => l.Read?.source.holds === (window as never as { heavy: string }).heavy).Read;
+      const heavy = (window as never as { heavy?: string }).heavy && all.findLast((l) => l.Unit?.[1].Read?.source.holds === (window as never as { heavy: string }).heavy).Unit[1].Read;
       if (heavy) {
-        const size = all[0].Head.sizes.find(([s]: [{ repo: string; holds: string }]) => s.repo === heavy.source.repo && s.holds === heavy.source.holds);
+        const size = all[0].Part.Head.sizes.find(([s]: [{ repo: string; holds: string }]) => s.repo === heavy.source.repo && s.holds === heavy.source.holds);
         size[1] += 100_000;
         heavy.bytes += 100_000;
       }
@@ -56,7 +56,7 @@ const hold = (page: Page) =>
       const response = await fetched(input, init);
       if (!what || !response.ok) return response;
       const all = pieces(what, new Uint8Array(await response.arrayBuffer()));
-      if (what === "board") Object.assign(window, { lines: all.map((l) => JSON.parse(new TextDecoder().decode(l))).map((l) => ({ ranks: !!l.Ranks, bytes: l.Read?.bytes ?? 0, repo: l.Read?.source.repo, holds: l.Read?.source.holds })) });
+      if (what === "board") Object.assign(window, { lines: all.map((l) => JSON.parse(new TextDecoder().decode(l))).map((l) => ({ ranks: !!l.Part?.Ranks, bytes: l.Unit?.[1].Read?.bytes ?? 0, repo: l.Unit?.[1].Read?.source.repo, holds: l.Unit?.[1].Read?.source.holds })) });
       let sent = 0;
       const body = new ReadableStream({
         async pull(to) {

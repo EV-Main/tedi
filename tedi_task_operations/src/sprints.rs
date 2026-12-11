@@ -364,7 +364,7 @@ pub async fn sync_embedded_issue_changes(buffers: &[String], mode: SyncMode) -> 
 }
 /// `sprints search <query>` — a task view of the open local issues matching `query`, best first.
 pub async fn search(query: &str, kind: SearchKind) -> Result<()> {
-	let (paths, candidates): (Vec<PathBuf>, Vec<Candidate>) = Local::issue_candidates()?.into_iter().filter(|(path, _)| !path.extension().is_some_and(|e| e == "bak")).unzip();
+	let (paths, candidates): (Vec<PathBuf>, Vec<Candidate<'static>>) = Local::issue_candidates()?.into_iter().filter(|(path, _)| !path.extension().is_some_and(|e| e == "bak")).unzip();
 	let mut links: Vec<IssueLink> = Vec::new();
 	for i in tedi_utils::search::rank(candidates, kind, query)? {
 		let path = &paths[i];

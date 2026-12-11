@@ -4,7 +4,10 @@
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use dioxus::{core::spawn_forever, prelude::*, web::WebEventExt as _};
@@ -33,7 +36,7 @@ use crate::api;
 
 #[component]
 pub fn IssuePanel(link: IssueLink) -> Element {
-	rsx! { super::view::Behind { what: "issue {link}", need: super::Need::Cards(vec![link.clone()]), Opened { link } } }
+	rsx! { super::view::Behind { what: "issue {link}", need: super::Need::Cards { links: vec![link.clone()], bodies: true }, Opened { link } } }
 }
 
 /// The issue panel the page's keys act on: the last one pointed at, focused or opened.
@@ -49,6 +52,9 @@ fn Opened(link: IssueLink) -> Element {
 	hotkeys(root, ACTIVE() == Some(me) && card.as_ref().is_some_and(|c| c.pr.is_none()));
 	let Some(card) = card else {
 		return rsx! { div { class: "p-4 text-body text-ink-soft", "{link} is not on the board: not stored here" } };
+	};
+	let Some(body) = card.body.clone() else {
+		return rsx! {}; // behind the loader until the board is read with bodies
 	};
 	let conflict = ctx.conflicts.read().get(&link).cloned();
 	let claim = move || {
@@ -88,7 +94,7 @@ fn Opened(link: IssueLink) -> Element {
 						if card.pr.is_none() {
 							Conversation { key: "{link}", card: card.clone() }
 						} else {
-							Markdown { text: card.body.clone() }
+							Markdown { text: body }
 						}
 					}
 					div { class: "order-first flex shrink-0 flex-col @2xl:order-last @2xl:w-60", Sidebar { card } }
@@ -229,7 +235,7 @@ pub(super) fn IssueTab(link: IssueLink) -> Element {
 
 /// Its status, closing it, and whose sub-issue it is.
 #[component]
-fn Standing(card: Card) -> Element {
+fn Standing(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let link = card.link.clone();
 	let (glyph, face, text) = match (&card.pr, &card.state) {
@@ -270,7 +276,7 @@ fn Standing(card: Card) -> Element {
 
 /// Closes it, as completed or as not planned; closed, reopens it. `said`: a comment posted first, then dropped.
 #[component]
-fn Closing(card: Card, said: Option<Signal<String>>) -> Element {
+fn Closing(card: Arc<Card>, said: Option<Signal<String>>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let closed = card.state.is_closed();
 	let set = {
@@ -325,12 +331,12 @@ fn Closing(card: Card, said: Option<Signal<String>>) -> Element {
 
 /// Every property beside the conversation; each is set from its own menu.
 #[component]
-fn Sidebar(card: Card) -> Element {
+fn Sidebar(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let link = card.link.clone();
 	let home = link.project();
 	let board = ctx.board.read();
-	let children: Vec<&Card> = board.cards.iter().filter(|c| c.parent.as_ref() == Some(&link)).collect();
+	let children: Vec<&Arc<Card>> = board.cards.iter().filter(|c| c.parent.as_ref() == Some(&link)).collect();
 	let editable = card.pr.is_none();
 	let mut assignable = board.assignable.get(&home.to_string()).cloned().unwrap_or_default(); // a repo no pull read them of yet
 	assignable.sort_by_key(|a| (ctx.me().as_ref() != Some(a), a.to_lowercase()));
@@ -465,14 +471,14 @@ fn Sidebar(card: Card) -> Element {
 /// What blocks it, what it blocks, and what it relates to, each set from here: a block is a ref in the blocked one's
 /// `# Blockers`.
 #[component]
-fn Relationships(card: Card) -> Element {
+fn Relationships(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let link = card.link.clone();
 	let home = link.project();
 	let board = ctx.board.read();
 	let blocking: Vec<IssueLink> = board.cards.iter().filter(|c| c.blocked_by.contains(&link)).map(|c| c.link.clone()).collect();
 	let choices = |picked: &[IssueLink]| -> Vec<Choice> {
-		let mut offered: Vec<&Card> = board
+		let mut offered: Vec<&Arc<Card>> = board
 			.cards
 			.iter()
 			.filter(|c| c.link != link && c.pr.is_none() && (c.open() || picked.contains(&c.link)))
@@ -541,15 +547,16 @@ fn Relationships(card: Card) -> Element {
 						let link = link.clone();
 						move |picked| {
 							// one edit of its body for all of them, made against the body it showed
-							let mut held = ctx.card(&link).expect("its panel is open on it");
-							let seen = held.body.clone();
+							let mut held = Card::clone(&ctx.card(&link).expect("its panel is open on it"));
+							let seen = held.body.clone().expect("its panel draws once its body is here");
 							for (blocker, on) in diff(picked) {
 								if let Some(next) = held.link_blocker(&blocker, on) {
-									held.body = next.new;
+									held.body = Some(next.new);
 								}
 							}
-							if held.body != seen {
-								ctx.edit(link.clone(), vec![FieldEdit { field: EditedField::Body, seen, new: held.body }]);
+							let new = held.body.expect("its body, edited or not");
+							if new != seen {
+								ctx.edit(link.clone(), vec![FieldEdit { field: EditedField::Body, seen, new }]);
 							}
 						}
 					},
@@ -889,7 +896,7 @@ fn Parents(link: Option<IssueLink>, repo: RepoInfo, picked: Vec<String>, onpick:
 		}
 		false
 	};
-	let mut issues: Vec<&Card> = board
+	let mut issues: Vec<&Arc<Card>> = board
 		.cards
 		.iter()
 		.filter(|c| c.link.project() == repo && Some(&c.link) != link.as_ref() && c.pr.is_none() && (c.open() || parent.as_ref() == Some(&c.link)) && !under(c)) // an issue's tree is of its repo
@@ -928,7 +935,7 @@ fn Parents(link: Option<IssueLink>, repo: RepoInfo, picked: Vec<String>, onpick:
 			}
 			for t in hosting {
 				{
-					let known: Vec<&Card> = board.cards.iter().filter(|c| t.hosts(&c.link)).collect();
+					let known: Vec<&Arc<Card>> = board.cards.iter().filter(|c| t.hosts(&c.link)).collect();
 					let closed = known.iter().filter(|c| !c.open()).count();
 					let share = (closed * 100).checked_div(known.len()).unwrap_or(0); // a milestone of nothing on the board, as one an issue not made yet is put in
 					let url = t.link.as_str().to_string();
@@ -985,7 +992,7 @@ fn reparent(ctx: Ctx, link: &IssueLink, (seen, new): (Vec<String>, Vec<String>))
 
 /// Its body, its sub-issues, what was said on it, and a comment to add.
 #[component]
-fn Conversation(card: Card) -> Element {
+fn Conversation(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let link = card.link.clone();
 	let thread = use_resource({
@@ -996,10 +1003,11 @@ fn Conversation(card: Card) -> Element {
 			async move { api::thread(link).await }
 		}
 	});
-	let children: Vec<Card> = ctx.board.read().cards.iter().filter(|c| c.parent.as_ref() == Some(&link)).cloned().collect();
-	let body = tedi_core::split_blockers(&card.body).0.trim_end().to_string(); // the blockers show as their own field
+	let children: Vec<Arc<Card>> = ctx.board.read().cards.iter().filter(|c| c.parent.as_ref() == Some(&link)).cloned().collect();
+	let held = card.body.clone().expect("its panel draws once its body is here");
+	let body = tedi_core::split_blockers(&held).0.trim_end().to_string(); // the blockers show as their own field
 	let tick = {
-		let (link, held) = (link.clone(), card.body.clone());
+		let (link, held) = (link.clone(), held.clone());
 		move |at: usize| {
 			let mut new = held.clone();
 			let box_ = &held[at..at + 3];
@@ -1016,7 +1024,7 @@ fn Conversation(card: Card) -> Element {
 	};
 	let read = thread.read();
 	rsx! {
-		Editable { link: link.clone(), author: card.author.clone(), opened: card.created, current: card.body.clone(),
+		Editable { link: link.clone(), author: card.author.clone(), opened: card.created, current: held,
 			if body.is_empty() { None_ { "No description" } } else { Markdown { text: body.clone(), ontick: tick } }
 		}
 		if !children.is_empty() {
@@ -1103,7 +1111,7 @@ fn Comment(link: IssueLink, said: Said) -> Element {
 }
 
 #[component]
-fn Composer(card: Card) -> Element {
+fn Composer(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut text = use_signal(String::new);
 	let mut sending = use_signal(|| false);
@@ -1230,7 +1238,7 @@ fn Title(link: IssueLink, current: String) -> Element {
 
 /// One select per workflow the card sits in: `kanban / triage ▾`.
 #[component]
-fn StatePicker(card: Card) -> Element {
+fn StatePicker(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	rsx! {
 		for (name , workflow , at) in ctx.workflows().into_iter().filter_map(|(n, w)| Some((n.clone(), w, card.states.get(&n)?.clone()))) {

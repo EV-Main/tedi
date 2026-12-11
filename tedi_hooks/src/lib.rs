@@ -295,7 +295,7 @@ fn read(field: Field, card: &Card) -> String {
 		Field::Title => card.title.clone(),
 		Field::Labels => list(&card.labels),
 		Field::Assignees => list(&card.assignees),
-		Field::Body => card.body.clone(),
+		Field::Body => card.body.clone().expect("hooks run on cards read from the store, bodies and all"),
 		Field::State => card.state.to_checkbox_contents(),
 		Field::Related => list(&card.related.iter().map(ToString::to_string).collect::<Vec<_>>()),
 		Field::Comments | Field::SubIssues | Field::Parent => unreachable!("buffered only once checked writable"),

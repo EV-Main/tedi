@@ -9,7 +9,7 @@ use std::{
 use dioxus::prelude::*;
 use tedi_core::{
 	IssueLink,
-	board::{Board, Computed, GroupBy, Keys, Query},
+	board::{Board, Computed, GroupBy, Keys, Query, QueryError},
 	workflow::{Bucket, Hook, Workflow},
 };
 use tedi_script::{Badge, Cards, Event, Program, Role};
@@ -464,6 +464,11 @@ pub(super) struct Lensed {
 	pub keys: Keys,
 }
 
+/// Whether `script` may read a card's body: one naming no `body` can't.
+pub(super) fn reads_bodies(script: &str) -> bool {
+	script.contains("body")
+}
+
 /// `script` run on each of `board`'s cards, its `keep` and each of `keys`; the error: why the lens shows nothing.
 pub(super) fn lensed(board: &Board, script: Option<&str>, keys: &[String], me: Option<String>) -> Result<Lensed, String> {
 	let Some(src) = script else {
@@ -482,11 +487,14 @@ pub(super) fn lensed(board: &Board, script: Option<&str>, keys: &[String], me: O
 	if let Some(key) = keys.iter().find(|k| !program.defines(k)) {
 		return Err(format!("fn:{key}: the script has no def {key}"));
 	}
-	let keeps = program.defines("keep");
+	let (keeps, bodies) = (program.defines("keep"), reads_bodies(src));
 	let mut lensed = Lensed::default();
 	let mut columns: Vec<Vec<Option<Computed>>> = keys.iter().map(|_| Vec::with_capacity(board.cards.len())).collect();
 	for card in &board.cards {
-		let read = serde_json::to_value(card).expect("a card serializes");
+		let mut read = serde_json::to_value(&**card).expect("a card serializes");
+		if !bodies {
+			read.as_object_mut().expect("a card is an object").remove("body"); // kept off the script's heap: it reads none
+		}
 		let kept = match keeps {
 			false => true,
 			true => match program.apply("keep", &read)? {
@@ -560,7 +568,12 @@ fn shown(ctx: &Ctx, narrowed: Option<&str>) -> Result<Vec<usize>, String> {
 		None => lens.search,
 	};
 	let within = ctx.within()?;
-	query.run(&within, &ctx.board.peek().cards, ctx.me().as_deref()).map_err(|e| e.to_string())
+	query.run(&within, &ctx.board.peek().cards, ctx.me().as_deref()).map_err(|e| {
+		if let QueryError::Unbodied(_) = e {
+			ctx.want_bodies(); // the logic runs again on the board read with them
+		}
+		e.to_string()
+	})
 }
 
 impl Ctx {

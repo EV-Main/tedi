@@ -52,7 +52,7 @@ fn post(port: u16, user: &str, path: &str, body: Value) -> Value {
 
 /// The board as `user` is served it, its lines.
 fn board(port: u16, user: &str) -> String {
-	let (status, body) = call(port, "POST", "/api/board", Some(user), Some(json!({ "first": [] })));
+	let (status, body) = call(port, "POST", "/api/board", Some(user), Some(json!({ "first": [], "held": [], "bodied": true })));
 	assert_eq!(status, 200, "{body}");
 	body
 }
@@ -88,7 +88,7 @@ fn attempts() -> Vec<(&'static str, &'static str, Option<Value>)> {
 	let item = json!({ "View": "Triage" });
 	vec![
 		("GET", "/api/setup", None),
-		("POST", "/api/board", Some(json!({ "first": ["repo:alice/priv"] }))),
+		("POST", "/api/board", Some(json!({ "first": ["repo:alice/priv"], "held": [], "bodied": true }))),
 		("POST", "/api/off", Some(json!({ "what": "view Triage", "percent": 0, "late": 0 }))),
 		("POST", "/api/query", Some(json!({ "asked": "" }))),
 		("POST", "/api/view", Some(json!({ "query": "", "group": "repo" }))),
@@ -196,7 +196,7 @@ fn an_issue_is_created_with_its_viewers_own_grant_in_a_repo_the_board_holds_noth
 	);
 	until("it shows on her board", || board(port, "alice").contains("Fresh"));
 	let parts: Vec<serde_json::Value> = board(port, "alice").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-	let mut cards = parts.iter().filter_map(|p| p["Read"]["cards"].as_array()).flatten();
+	let mut cards = parts.iter().filter_map(|p| p["Unit"][1]["Read"]["cards"].as_array()).flatten();
 	assert_eq!(cards.find(|c| c["link"] == "https://github.com/alice/fresh/issues/1").unwrap()["author"], "alice");
 
 	for (user, repo, why) in [
@@ -227,7 +227,7 @@ fn what_a_connection_no_longer_reaches_leaves_reach() {
 	post(port, "alice", "/api/refresh", json!({}));
 	until("it is back", || board(port, "alice").contains("Secret plan"));
 	sign_out(port, "alice");
-	let (_, signed_out) = call(port, "POST", "/api/board", None, Some(json!({ "first": [] })));
+	let (_, signed_out) = call(port, "POST", "/api/board", None, Some(json!({ "first": [], "held": [], "bodied": true })));
 	assert!(!signed_out.contains("Secret"), "signing out takes the reach at once");
 	until("it is back with a sign-in", || board(port, "alice").contains("Secret plan"));
 	ctx.remote_tokens(&[]);
@@ -297,7 +297,7 @@ fn a_move_is_its_viewers() {
 		let cards = board(port, "alice");
 		let card = cards
 			.lines()
-			.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Read"]["cards"].as_array().cloned().unwrap_or_default())
+			.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Unit"][1]["Read"]["cards"].as_array().cloned().unwrap_or_default())
 			.find(|c| c["title"] == title);
 		let card = card.unwrap_or_else(|| panic!("{title} is stored"));
 		assert_eq!((&card["states"]["kanban"], &card["assignees"]), (&json!("selected"), &json!(["alice"])));
@@ -361,7 +361,7 @@ fn whoever_is_signed_out_sees_and_keeps_nothing() {
 	assert_eq!(status, 200, "{setup}");
 	let setup: Value = serde_json::from_str(&setup).unwrap();
 	assert_eq!((&setup["viewer"], &setup["people"]), (&Value::Null, &json!({})), "nor who has an account here");
-	let (status, cards) = call(port, "POST", "/api/board", None, Some(json!({ "first": [] })));
+	let (status, cards) = call(port, "POST", "/api/board", None, Some(json!({ "first": [], "held": [], "bodied": true })));
 	assert_eq!(status, 200, "{cards}");
 	assert!(!cards.contains("Team task"), "{cards}");
 	assert!(!cards.contains("Secret"), "{cards}");
@@ -414,7 +414,7 @@ fn a_tool_signed_in_through_the_browser_acts_as_its_viewer() {
 	let cards = board(port, "alice");
 	let card = cards
 		.lines()
-		.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Read"]["cards"].as_array().cloned().unwrap_or_default())
+		.flat_map(|l| serde_json::from_str::<Value>(l).unwrap()["Unit"][1]["Read"]["cards"].as_array().cloned().unwrap_or_default())
 		.find(|c| c["title"] == "Team task")
 		.expect("Team task is stored");
 	assert_eq!((&card["states"]["kanban"], &card["assignees"]), (&json!("selected"), &json!(["alice"])), "moved as alice");

@@ -2,7 +2,10 @@
 //! issue's leave one at a time, so each is made against what the one before it left. One that can't land is
 //! taken off, with what was queued on top of it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	sync::Arc,
+};
 
 use dioxus::{
 	core::{Runtime, spawn_forever},
@@ -59,6 +62,7 @@ impl Op {
 		let Some(card) = board.cards.iter_mut().find(|c| c.link == *link) else {
 			return; // gone from the board since: nothing to show it on
 		};
+		let card = Arc::make_mut(card); // the stored card stays as the server holds it
 		match self {
 			Op::Edit(edits) =>
 				for e in edits {
@@ -191,9 +195,9 @@ impl Ctx {
 
 	/// `card` to `to` of `workflow`, from where it shows sitting: a hook's refusal says why, a clash lands
 	/// on the issue's tab.
-	pub(super) fn move_card(self, card: Card, workflow: String, to: State) {
+	pub(super) fn move_card(self, card: Arc<Card>, workflow: String, to: State) {
 		let seen = card.states.get(&workflow).expect("offered for a workflow it sits in").clone(); // a card in none is placed by the workflow's rules
-		self.submit(card.link, Op::Move { workflow, seen, to });
+		self.submit(card.link.clone(), Op::Move { workflow, seen, to });
 	}
 
 	/// `link` from the milestones `seen` to `new` (their urls), one a repo.

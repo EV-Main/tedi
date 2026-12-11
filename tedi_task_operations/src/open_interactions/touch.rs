@@ -66,9 +66,9 @@ pub async fn parse_touch_path(user_input: &str, parent: Option<ProjectType>, mod
 			Ok((
 				rel,
 				Candidate {
-					title: logical,
+					title: logical.into(),
 					context: Vec::new(),
-					body,
+					body: body.into(),
 				},
 			))
 		})

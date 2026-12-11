@@ -11,7 +11,7 @@ use std::{
 };
 
 use hmac::{KeyInit as _, Mac as _};
-use tedi_core::board::{Board, Part};
+use tedi_core::board::{Board, Line, Part};
 
 use crate::common::{BINARY_ENV, TestContext, get_binary_path};
 
@@ -302,15 +302,26 @@ pub(crate) fn call(port: u16, method: &str, path: &str, user: Option<&str>, body
 	(status, body)
 }
 
-/// The board, put together of its parts.
+/// The board, put together of its parts, bodies and all.
 pub(crate) fn board(port: u16) -> serde_json::Value {
-	let (status, body) = call(port, "POST", "/api/board", None, Some(serde_json::json!({ "first": [] })));
-	assert_eq!(status, 200, "{body}");
-	let parts: Vec<Part> = body.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-	assert!(parts.iter().any(|p| matches!(p, Part::Ranks(_))), "{body}");
+	let parts: Vec<Part> = lines(port, &[], true)
+		.into_iter()
+		.map(|l| match l {
+			Line::Part(part) | Line::Unit(_, part) => part,
+			Line::Kept(_) => unreachable!("nothing was held"),
+		})
+		.collect();
+	assert!(parts.iter().any(|p| matches!(p, Part::Ranks(_))));
 	let mut board = Board::default();
 	board.extend(parts);
 	serde_json::to_value(board).unwrap()
+}
+
+/// A read of the board by a reader holding the units `held` names, asking for every body or not.
+pub(crate) fn lines(port: u16, held: &[u64], bodied: bool) -> Vec<Line> {
+	let (status, body) = call(port, "POST", "/api/board", None, Some(serde_json::json!({ "first": [], "held": held, "bodied": bodied })));
+	assert_eq!(status, 200, "{body}");
+	body.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"))).collect()
 }
 
 fn library(port: u16, user: Option<&str>) -> serde_json::Value {
@@ -716,13 +727,14 @@ fn the_board_is_read_in_the_order_of_what_is_shown() {
 
 	let (_server, port) = serve(&ctx, BOARD, &[]);
 	let order = |first: &[&str]| -> Vec<String> {
-		let (status, body) = call(port, "POST", "/api/board", None, Some(serde_json::json!({ "first": first })));
+		let (status, body) = call(port, "POST", "/api/board", None, Some(serde_json::json!({ "first": first, "held": [], "bodied": false })));
 		assert_eq!(status, 200, "{body}");
 		body.lines()
 			.map(|l| match serde_json::from_str(l).unwrap() {
-				Part::Head { .. } => "head".to_string(),
-				Part::Ranks(_) => "ranks".to_string(),
-				Part::Read { source, .. } => format!("{} {:?}", source.repo, source.holds),
+				Line::Part(Part::Head { .. }) => "head".to_string(),
+				Line::Part(Part::Ranks(_)) => "ranks".to_string(),
+				Line::Unit(_, Part::Read { source, .. }) => format!("{} {:?}", source.repo, source.holds),
+				other => panic!("out of place: {other:?}"),
 			})
 			.filter(|l| !l.ends_with("PullRequests"))
 			.collect()
@@ -736,6 +748,105 @@ fn the_board_is_read_in_the_order_of_what_is_shown() {
 		order(&["is:issue is:open"]),
 		["head", "o/a OpenIssues", "o/b OpenIssues", "ranks", "o/a ClosedIssues", "o/b ClosedIssues"]
 	);
+}
+
+/// A page rereads the board on every change anywhere: what it holds already isn't sent again.
+#[test]
+fn a_board_read_again_is_sent_only_the_units_that_changed() {
+	let ctx = TestContext::build();
+	for repo in ["a", "b"] {
+		ctx.remote_in(
+			("o", repo).into(),
+			&crate::common::parse_virtual(&format!("- [ ] Task <!-- @mock_user https://github.com/o/{repo}/issues/1 -->\n  body\n")),
+			Some(crate::common::Seed::new(0)),
+		);
+	}
+	let out = ctx.run(&["--mock", "pull", "o/a", "o/b"]);
+	assert!(out.status.success(), "{}", out.stderr);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+	let units = |lines: &[Line]| -> BTreeMap<String, u64> {
+		lines
+			.iter()
+			.filter_map(|l| match l {
+				Line::Unit(unit, Part::Read { source, .. }) => Some((format!("{} {:?}", source.repo, source.holds), *unit)),
+				_ => None,
+			})
+			.collect()
+	};
+	let kept = |lines: &[Line]| lines.iter().filter(|l| matches!(l, Line::Kept(_))).count();
+
+	let first = lines(port, &[], false);
+	assert_eq!(kept(&first), 0);
+	let held: Vec<u64> = units(&first).into_values().collect();
+	let again = lines(port, &held, false);
+	assert_eq!((units(&again), kept(&again)), (BTreeMap::new(), held.len()), "nothing changed");
+
+	let (status, body) = call(
+		port,
+		"POST",
+		"/api/edit",
+		None,
+		Some(serde_json::json!({ "link": "https://github.com/o/a/issues/1", "edits": [{ "field": "title", "seen": "Task", "new": "Renamed" }] })),
+	);
+	assert_eq!(status, 200, "{body}");
+	let edited = Instant::now();
+	let changed = loop {
+		let changed = units(&lines(port, &held, false));
+		if !changed.is_empty() {
+			break changed;
+		}
+		assert!(edited.elapsed() < Duration::from_secs(10), "the edit never reached the board");
+		std::thread::sleep(Duration::from_millis(50));
+	};
+	assert_eq!(changed.keys().collect::<Vec<_>>(), ["o/a OpenIssues"]);
+}
+
+/// Most of a board's bytes are the bodies of closed issues and pull requests, which only a search or a script reads.
+#[test]
+fn bodies_of_closed_issues_and_pull_requests_come_only_when_asked() {
+	let ctx = TestContext::build();
+	ctx.remote(
+		&crate::common::parse_virtual("- [ ] Open <!-- @mock_user https://github.com/o/r/issues/1 -->\n  open body\n"),
+		Some(crate::common::Seed::new(0)),
+	);
+	ctx.remote(
+		&crate::common::parse_virtual("- [x] Closed <!-- @mock_user https://github.com/o/r/issues/2 -->\n  closed body\n"),
+		Some(crate::common::Seed::new(0)),
+	);
+	ctx.remote_pull_request(
+		("o", "r").into(),
+		tedi_core::PullRequest {
+			number: 3,
+			title: "Fix".into(),
+			body: "pr body".into(),
+			state: tedi_core::PrState::Open,
+			author: "mock_user".into(),
+			assignees: Vec::new(),
+			labels: Vec::new(),
+			closes: Vec::new(),
+			requested: Vec::new(),
+			reviews: Default::default(),
+			updated_at: jiff::Timestamp::UNIX_EPOCH,
+			created_at: None,
+			closed_at: None,
+		},
+	);
+	let out = ctx.run(&["--mock", "pull", "o/r"]);
+	assert!(out.status.success(), "{}", out.stderr);
+	let (_server, port) = serve(&ctx, BOARD, &[]);
+	let bodies = |bodied: bool| -> BTreeMap<String, bool> {
+		lines(port, &[], bodied)
+			.into_iter()
+			.filter_map(|l| match l {
+				Line::Unit(_, Part::Read { cards, .. }) => Some(cards),
+				_ => None,
+			})
+			.flatten()
+			.map(|c| (c.title.clone(), c.body.as_deref().is_some_and(|b| b.contains("body"))))
+			.collect()
+	};
+	assert_eq!(bodies(false), BTreeMap::from([("Open".into(), true), ("Closed".into(), false), ("Fix".into(), false)]));
+	assert_eq!(bodies(true), BTreeMap::from([("Open".into(), true), ("Closed".into(), true), ("Fix".into(), true)]));
 }
 
 fn team_file(tinted: &[&str]) -> String {

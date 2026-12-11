@@ -1,6 +1,8 @@
 //! A card, read first by its title: `repo #n` and who above it, the fields its view shows below
 //! (Figma: Card, Chip, Stepper, Avatar).
 
+use std::sync::Arc;
+
 use dioxus::prelude::*;
 use ev_lib::uikit_dioxus::*;
 use strum::IntoEnumIterator as _;
@@ -20,7 +22,7 @@ use super::{
 };
 
 #[component]
-pub(super) fn CardView(card: Card, shown: Vec<Shown>, #[props(default)] lifted: Option<Lift>) -> Element {
+pub(super) fn CardView(card: Arc<Card>, shown: Vec<Shown>, #[props(default)] lifted: Option<Lift>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let link = card.link.clone();
 	let open = ctx.panels.read().iter().any(|p| p.id.0 == format!("issue:{link}"));
@@ -103,7 +105,7 @@ fn scheme_label(l: &String) -> bool {
 
 /// An issue's open/closed circle, a pull request's branch in its state's colour.
 #[component]
-pub(super) fn KindIcon(card: Card) -> Element {
+pub(super) fn KindIcon(card: Arc<Card>) -> Element {
 	let (glyph, ink) = match &card.pr {
 		None if card.open() => (Glyph::Issue, "text-positive-ink"),
 		None => (Glyph::Check, "text-chart-6"),
@@ -122,11 +124,11 @@ pub(super) fn KindIcon(card: Card) -> Element {
 
 /// "⊘ blocked by devops#38": only blockers still open block.
 #[component]
-fn Blockers(card: Card) -> Element {
+fn Blockers(card: Arc<Card>) -> Element {
 	let ctx = use_context::<Ctx>();
 	let board = ctx.board.read();
-	let cards = &board.cards;
-	let open: Vec<_> = card.blocked_by.iter().filter(|b| cards.iter().any(|c| &c.link == *b && c.open())).cloned().collect();
+	let index = ctx.index.read();
+	let open: Vec<_> = card.blocked_by.iter().filter(|b| index.get(*b).is_some_and(|&i| board.cards[i].open())).cloned().collect();
 	if open.is_empty() {
 		return rsx! {};
 	}
@@ -149,7 +151,7 @@ fn Blockers(card: Card) -> Element {
 
 /// One field of a card, as its view's `shown` names it: on a card's meta row, or in a table cell.
 #[component]
-pub(super) fn Field(card: Card, shown: Shown) -> Element {
+pub(super) fn Field(card: Arc<Card>, shown: Shown) -> Element {
 	let ctx = use_context::<Ctx>();
 	match shown {
 		Shown::Repo => rsx! { Pick { facet: Facet::Repo, value: card.link.project().to_string(), span { class: "text-mono-s text-ink-soft", "{card.link.project()}" } } },
@@ -344,7 +346,7 @@ enum Axis {
 /// `t:bug`, `i 6 − +`, `h ? − +`: the value opens every value its axis takes; a pick or a step is a labels
 /// edit, made against the labels the card shows. Unset reads `?` in neutral ink, so the gap shows.
 #[component]
-fn Stepper(card: Card, axis: Axis) -> Element {
+fn Stepper(card: Arc<Card>, axis: Axis) -> Element {
 	let ctx = use_context::<Ctx>();
 	let mut open = use_signal(|| false);
 	let (facet, held, values, counts_as) = match axis {

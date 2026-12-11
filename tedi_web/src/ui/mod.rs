@@ -22,11 +22,13 @@ mod sync;
 mod toast;
 mod toolbar;
 mod view;
+mod window;
 mod workspace;
 
 use std::{
 	collections::{BTreeMap, HashMap, HashSet},
 	rc::Rc,
+	sync::Arc,
 };
 
 use dioxus::{
@@ -38,13 +40,13 @@ use futures::StreamExt as _;
 use icons::{Glyph, Icon};
 use tedi_core::{
 	IssueLink, MilestoneLink,
-	board::{Board, Card, Holds, Keys, Part, Query, Scope, Shown, Slice, SortKey, Source, Target, Within},
+	board::{Board, Card, Holds, Keys, Line, Part, Query, Scope, Shown, Slice, SortKey, Source, Target, Within},
 	chain::Point,
 	conflict::{CommentEdit, Conflict, Edited},
 	workflow::Workflow,
 };
 use tilers::dioxus::{
-	Band, DockPanel, Group, GroupId, MinSize, PackedApi, PackedArea, PackedGrid, PanelId, Tile,
+	Band, DockPanel, Group, GroupId, Hidden, MinSize, PackedApi, PackedArea, PackedGrid, PanelId, Tile,
 	model::{packed::GridState, serial},
 };
 
@@ -110,6 +112,12 @@ struct Ctx {
 	lensed: Memo<Result<logic::Lensed, String>>,
 	/// The server's, as last read.
 	stored: Signal<Board>,
+	/// The units the last read left, by the hash naming each, their cards as ranked: a read again is told which it keeps.
+	units: Signal<HashMap<u64, Vec<Part>>>,
+	/// Whether the board is read with the bodies of closed issues and pull requests: once anything here reads one.
+	bodied: Signal<bool>,
+	/// Where each card of `board` is, by its link.
+	index: Memo<HashMap<IssueLink, usize>>,
 	/// Edits it may not hold yet, oldest first.
 	pending: Signal<Vec<sync::Pending>>,
 	/// Per what is set, the edits made of it that can be undone, oldest first, each against what the one before left.
@@ -189,8 +197,19 @@ impl Ctx {
 		notes.write().retain(|n| n.id != id);
 	}
 
-	fn card(&self, link: &IssueLink) -> Option<Card> {
-		self.board.read().cards.iter().find(|c| &c.link == link).cloned()
+	fn card(&self, link: &IssueLink) -> Option<Arc<Card>> {
+		let at = *self.index.read().get(link)?;
+		Some(self.board.read().cards[at].clone())
+	}
+
+	/// Reads the board with every body from here on.
+	fn want_bodies(self) {
+		if *self.bodied.peek() {
+			return;
+		}
+		let mut bodied = self.bodied;
+		bodied.set(true);
+		spawn_forever(reload(self));
 	}
 
 	/// What cards sit in, by name.
@@ -205,9 +224,10 @@ impl Ctx {
 
 	/// What every view shows: the open workspace's lens.
 	fn need(&self) -> Option<Need> {
-		let Lens { mut search, scope, .. } = self.applied.read().clone()?;
+		let Lens { mut search, scope, script, .. } = self.applied.read().clone()?;
 		search.narrow(&scope.terms(&self.orgs()));
-		Some(Need::Query(search))
+		let bodies = search.reads_bodies() || script.as_deref().is_some_and(logic::reads_bodies);
+		Some(Need::Query { query: search, bodies })
 	}
 
 	fn me(&self) -> Option<String> {
@@ -597,7 +617,7 @@ impl Ctx {
 
 	/// The panel `id` names, its content looked up afresh: a layout holds ids only.
 	fn panel(&self, id: PanelId) -> DockPanel {
-		let (glyph, title, content) = match id.0.split_once(':') {
+		let (glyph, title, content, hidden) = match id.0.split_once(':') {
 			Some(("view", name)) => {
 				return DockPanel {
 					label: Some(rsx! { view::ViewTab { name: name.to_string() } }),
@@ -605,13 +625,15 @@ impl Ctx {
 					content: rsx! { view::ViewPanel { key: "{name}", name: name.to_string() } },
 					id,
 					min: PANEL_MIN,
+					hidden: Hidden::Unmount,
 				};
 			}
-			Some(("library", at)) => (Glyph::Search, "Library".to_string(), rsx! { library::LibraryPanel { at: at.to_string() } }),
+			Some(("library", at)) => (Glyph::Search, "Library".to_string(), rsx! { library::LibraryPanel { at: at.to_string() } }, Hidden::Unmount),
 			Some(("logic", at)) => (
 				Glyph::Code,
 				format!("Logic · {}", at.replace('#', " · ")),
 				rsx! { logic::LogicPanel { key: "{at}", at: at.to_string() } },
+				Hidden::Keep, // a script half typed lives in its editor
 			),
 			Some(("sprint", at)) => match sprint_at(at) {
 				Some(link) => {
@@ -621,9 +643,10 @@ impl Ctx {
 						content: rsx! { view::SprintPanel { link: link.clone() } },
 						id,
 						min: PANEL_MIN,
+						hidden: Hidden::Unmount,
 					};
 				}
-				None => (Glyph::Alert, id.0.clone(), rsx! { "Not a sprint: {at}" }),
+				None => (Glyph::Alert, id.0.clone(), rsx! { "Not a sprint: {at}" }, Hidden::Unmount),
 			},
 			Some(("issue", link)) => match IssueLink::parse(link) {
 				Some(link) => {
@@ -633,11 +656,12 @@ impl Ctx {
 						title: format!("#{}", link.number()),
 						content: rsx! { issue::IssuePanel { link } },
 						min: PANEL_MIN,
+						hidden: Hidden::Keep, // a comment or body half typed lives in its editor
 					};
 				}
-				None => (Glyph::Alert, id.0.clone(), rsx! { "Not an issue: {link}" }),
+				None => (Glyph::Alert, id.0.clone(), rsx! { "Not an issue: {link}" }, Hidden::Unmount),
 			},
-			_ => (Glyph::Alert, id.0.clone(), rsx! { "Unknown panel {id.0}" }),
+			_ => (Glyph::Alert, id.0.clone(), rsx! { "Unknown panel {id.0}" }, Hidden::Unmount),
 		};
 		DockPanel {
 			label: Some(self.tab_label(glyph, &title, None)),
@@ -645,6 +669,7 @@ impl Ctx {
 			title,
 			content,
 			min: PANEL_MIN,
+			hidden,
 		}
 	}
 
@@ -1197,6 +1222,9 @@ fn Shell() -> Element {
 					logic::lensed(&board.read(), script.as_deref(), keys, setup.read().as_ref().and_then(|s| s.me.clone()))
 				}),
 				stored,
+				units: Signal::new(HashMap::new()),
+				bodied: Signal::new(false),
+				index: Memo::new(move || board.read().cards.iter().enumerate().map(|(at, c)| (c.link.clone(), at)).collect()),
 				pending,
 				made: Signal::new(HashMap::new()),
 				reading: Signal::new(Reading::Idle),
@@ -1240,6 +1268,14 @@ fn Shell() -> Element {
 		Err(e) => ctx.say("address", toast::Tone::Error, e, None),
 	});
 	route::use_address(ctx);
+	use_effect(move || {
+		let board = ctx.board.read();
+		let tiles = ctx.wanted.read().values().any(|(_, need)| need.unbodied(&board));
+		let logic = ctx.views().iter().any(|v| v.logic.as_deref().is_some_and(logic::reads_bodies));
+		if tiles || logic {
+			ctx.want_bodies();
+		}
+	});
 	use_hook(move || {
 		use wasm_bindgen::{JsCast as _, closure::Closure};
 		let window = web_sys::window().expect("a browser window");
@@ -1416,13 +1452,17 @@ async fn reload(ctx: Ctx) {
 		reading.set(Reading::Once);
 		let held = sync::landed(&pending.peek());
 		let first = !loading.peek().whole();
-		match read(ctx, first).await {
+		let bodied = *ctx.bodied.peek();
+		match read(ctx, first, bodied).await {
 			Ok((board, loaded)) => {
 				stored.set(board);
+				let mut progress = ctx.progress;
 				if first {
-					let mut progress = ctx.progress;
 					progress.set(loaded.clone());
 					loading.set(loaded);
+				} else if bodied && !loading.peek().bodied {
+					loading.write().bodied = true;
+					progress.write().bodied = true;
 				}
 				pending.write().retain(|p| !held.contains(&p.id));
 			}
@@ -1440,6 +1480,8 @@ async fn reload(ctx: Ctx) {
 struct Loading {
 	sources: BTreeMap<Source, Share>,
 	ranked: bool,
+	/// Read with the bodies of closed issues and pull requests.
+	bodied: bool,
 	failed: Option<String>,
 	/// When its head came, by the page's clock.
 	head: Option<f64>,
@@ -1476,6 +1518,18 @@ impl Loading {
 	}
 }
 
+/// Of the sources `needed`, the part here with its bodies: the open issues', until a read brings all.
+fn bodied_part(loaded: &Loading, needed: impl Fn(&Source) -> bool) -> f64 {
+	let (mut here, mut of) = (0, 0);
+	for (source, share) in loaded.sources.iter().filter(|(s, _)| needed(s)) {
+		of += share.of;
+		if source.holds == Holds::OpenIssues {
+			here += share.loaded;
+		}
+	}
+	here as f64 / of.max(1) as f64
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Share {
 	loaded: u64,
@@ -1485,22 +1539,40 @@ struct Share {
 /// What a tile shows.
 #[derive(Clone, Debug, PartialEq)]
 enum Need {
-	Query(Query),
-	Cards(Vec<IssueLink>),
+	/// `bodies`: it reads the bodies of closed issues and pull requests too.
+	Query {
+		query: Query,
+		bodies: bool,
+	},
+	Cards {
+		links: Vec<IssueLink>,
+		bodies: bool,
+	},
 }
 impl Need {
 	fn covers(&self, source: &Source) -> bool {
 		match self {
-			Need::Query(q) => q.needs(source),
-			Need::Cards(links) => links.iter().any(|l| l.project().to_string() == source.repo),
+			Need::Query { query, .. } => query.needs(source),
+			Need::Cards { links, .. } => links.iter().any(|l| l.project().to_string() == source.repo),
+		}
+	}
+
+	/// Whether it waits on bodies `board` was read without.
+	fn unbodied(&self, board: &Board) -> bool {
+		match self {
+			Need::Query { bodies, .. } => *bodies,
+			Need::Cards { links, bodies } => *bodies && board.cards.iter().any(|c| links.contains(&c.link) && c.body.is_none()),
 		}
 	}
 
 	/// What part of it is in `board`, of which `loaded` is; `None` once all of it.
 	fn part(&self, loaded: &Loading, board: &Board) -> Option<f64> {
+		if !loaded.bodied && self.unbodied(board) {
+			return Some(bodied_part(loaded, |s| self.covers(s)));
+		}
 		match self {
-			Need::Query(_) => loaded.part(|s| self.covers(s)),
-			Need::Cards(links) => {
+			Need::Query { .. } => loaded.part(|s| self.covers(s)),
+			Need::Cards { links, .. } => {
 				let missing = links.iter().filter(|l| !board.cards.iter().any(|c| c.link == **l)).count();
 				(missing > 0 && loaded.part(|s| self.covers(s)).is_some()).then(|| (links.len() - missing) as f64 / links.len() as f64)
 			}
@@ -1549,7 +1621,7 @@ fn remember(took: [(&str, f64); 2]) {
 
 /// The server's board, what the screen shows before the rest. The `first` read shows it as it comes: each tile's as
 /// soon as it is all here, the rest as often as showing it takes little of the time.
-async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
+async fn read(ctx: Ctx, first: bool, bodied: bool) -> Result<(Board, Loading), String> {
 	let (mut stored, mut loading, mut progress, mut order) = (ctx.stored, ctx.loading, ctx.progress, ctx.order);
 	let window = web_sys::window().expect("runs in a browser");
 	let performance = window.performance().expect("a browser's window has one");
@@ -1557,13 +1629,16 @@ async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
 	if first {
 		let wanted = ctx.wanted.peek();
 		let on_screen = wanted.values().flat_map(|(_, need)| match need {
-			Need::Query(q) => vec![q.to_string()],
-			Need::Cards(links) => links.iter().map(|l| format!("repo:{}", l.project())).collect(),
+			Need::Query { query, .. } => vec![query.to_string()],
+			Need::Cards { links, .. } => links.iter().map(|l| format!("repo:{}", l.project())).collect(),
 		});
 		order.set(on_screen.collect());
 	}
-	let mut chunks = api::board(order.peek().clone()).await.map_err(|e| e.to_string())?; // the same on each read: so is the cards' order
-	let (mut board, mut loaded) = (Board::default(), Loading::default());
+	let held = ctx.units.peek().clone();
+	let mut chunks = api::board(order.peek().clone(), held.keys().copied().collect(), bodied).await.map_err(|e| e.to_string())?; // the same on each read: so is the cards' order
+	let (mut board, mut loaded) = (Board::default(), Loading { bodied, ..Loading::default() });
+	let mut units: HashMap<u64, Vec<Part>> = HashMap::new();
+	let mut placed: Vec<(u64, usize, std::ops::Range<usize>)> = Vec::new(); // each unit's part, and where its cards are on `board`
 	let mut pending = Vec::new(); // a line not all here yet
 	let began = performance.now();
 	let (mut drawn, mut next) = (began, began + 200.0);
@@ -1572,62 +1647,75 @@ async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
 		pending.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
 		let end = pending.iter().rposition(|b| *b == b'\n').map_or(0, |at| at + 1); // no line ended in it
 		for line in pending.drain(..end).collect::<Vec<u8>>().split_inclusive(|b| *b == b'\n') {
-			let part: Part = serde_json::from_slice(line).map_err(|e| e.to_string())?;
-			let arrived = performance.now();
-			loaded.add(&part, arrived);
-			let came: Vec<IssueLink> = match &part {
-				Part::Read { cards, .. } => cards.iter().map(|c| c.link.clone()).collect(),
-				Part::Head { .. } | Part::Ranks(_) => Vec::new(),
+			let parts: Vec<(Option<u64>, Part)> = match serde_json::from_slice(line).map_err(|e| e.to_string())? {
+				Line::Part(part) => vec![(None, part)],
+				Line::Unit(unit, part) => vec![(Some(unit), part)],
+				Line::Kept(unit) => held.get(&unit).expect("only a unit held is told kept").iter().map(|p| (Some(unit), p.clone())).collect(),
 			};
-			board.extend([part]);
-			if !first {
-				continue;
-			}
-			let mut ready = Vec::new();
-			for (id, (what, need)) in ctx.wanted.peek().iter() {
-				let touched = match need {
-					Need::Query(_) => true,
-					Need::Cards(links) => links.iter().any(|l| came.contains(l)),
+			for (unit, part) in parts {
+				let arrived = performance.now();
+				loaded.add(&part, arrived);
+				let came: Vec<IssueLink> = match &part {
+					Part::Read { cards, .. } => cards.iter().map(|c| c.link.clone()).collect(),
+					Part::Head { .. } | Part::Ranks(_) => Vec::new(),
 				};
-				if !touched || done.contains(id) {
+				if let Some(unit) = unit {
+					let kept = units.entry(unit).or_default();
+					if let Part::Read { cards, .. } = &part {
+						placed.push((unit, kept.len(), board.cards.len()..board.cards.len() + cards.len()));
+					}
+					kept.push(part.clone());
+				}
+				board.extend([part]);
+				if !first {
 					continue;
 				}
-				match need.part(&loaded, &board) {
-					Some(part) => _ = at.insert(*id, part),
-					None => {
-						if done.is_empty() {
-							let head = loaded.head.expect("a view's all here only after the head");
-							remember([("board", head - ctx.began), ("cards", arrived - head)]);
+				let mut ready = Vec::new();
+				for (id, (what, need)) in ctx.wanted.peek().iter() {
+					let touched = match need {
+						Need::Query { .. } => true,
+						Need::Cards { links, .. } => links.iter().any(|l| came.contains(l)),
+					};
+					if !touched || done.contains(id) {
+						continue;
+					}
+					match need.part(&loaded, &board) {
+						Some(part) => _ = at.insert(*id, part),
+						None => {
+							if done.is_empty() {
+								let head = loaded.head.expect("a view's all here only after the head");
+								remember([("board", head - ctx.began), ("cards", arrived - head)]);
+							}
+							done.insert(*id);
+							let counted = matches!(need, Need::Cards { .. }); // a card is a step of its own, however few they are
+							ready.extend(at.remove(id).map(|part| (what.clone(), shown(loaded.head, part, ctx.began, arrived), counted))); // as its bar was as this came
 						}
-						done.insert(*id);
-						let counted = matches!(need, Need::Cards(_)); // a card is a step of its own, however few they are
-						ready.extend(at.remove(id).map(|part| (what.clone(), shown(loaded.head, part, ctx.began, arrived), counted))); // as its bar was as this came
 					}
 				}
-			}
-			let now = performance.now();
-			if !ready.is_empty() || now > next {
-				stored.set(board.clone());
-				loading.set(loaded.clone());
-				progress.set(loaded.clone());
-			} else if now - drawn > 16.0 {
-				progress.set(loaded.clone());
-			} else {
-				continue;
-			}
-			if document.hidden() {
-				continue; // its timers are slowed, and nothing is drawn
-			}
-			gloo_timers::future::sleep(std::time::Duration::ZERO).await;
-			drawn = performance.now();
-			if !ready.is_empty() || now > next {
-				next = drawn + 4.0 * (drawn - now);
-			}
-			for (what, percent, counted) in ready {
-				let late = (100.0 * (drawn - now) / (drawn - began)) as u64;
-				let early = 99 - percent > 5 && !counted;
-				if drawn - began > NOTICED && early || drawn - now > NOTICED && late > 5 {
-					spawn_forever(async move { _ = api::off(what, percent, late).await }); // a report that doesn't reach the server changes nothing here
+				let now = performance.now();
+				if !ready.is_empty() || now > next {
+					stored.set(board.clone());
+					loading.set(loaded.clone());
+					progress.set(loaded.clone());
+				} else if now - drawn > 16.0 {
+					progress.set(loaded.clone());
+				} else {
+					continue;
+				}
+				if document.hidden() {
+					continue; // its timers are slowed, and nothing is drawn
+				}
+				gloo_timers::future::sleep(std::time::Duration::ZERO).await;
+				drawn = performance.now();
+				if !ready.is_empty() || now > next {
+					next = drawn + 4.0 * (drawn - now);
+				}
+				for (what, percent, counted) in ready {
+					let late = (100.0 * (drawn - now) / (drawn - began)) as u64;
+					let early = 99 - percent > 5 && !counted;
+					if drawn - began > NOTICED && early || drawn - now > NOTICED && late > 5 {
+						spawn_forever(async move { _ = api::off(what, percent, late).await }); // a report that doesn't reach the server changes nothing here
+					}
 				}
 			}
 		}
@@ -1635,10 +1723,17 @@ async fn read(ctx: Ctx, first: bool) -> Result<(Board, Loading), String> {
 			progress.set(loaded.clone()); // the next may be long in coming
 		}
 	}
-	match loaded.whole() {
-		true => Ok((board, loaded)),
-		false => Err("it was cut short".to_string()),
+	if !loaded.whole() {
+		return Err("it was cut short".to_string());
 	}
+	for (unit, at, cards) in placed {
+		let Part::Read { cards: kept, .. } = &mut units.get_mut(&unit).expect("placed as it was kept")[at] else {
+			unreachable!("only a read part places cards")
+		};
+		kept.clone_from_slice(&board.cards[cards]); // ranked: kept again, they are the board's as they are
+	}
+	ctx.units.clone().set(units);
+	Ok((board, loaded))
 }
 
 /// Buttons a tile's header adds beside tilers' own (Figma: TileBar): split the shown panel off, maximize.

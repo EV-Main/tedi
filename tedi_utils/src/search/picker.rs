@@ -16,7 +16,7 @@ use super::{
 	with_matcher,
 };
 
-pub(super) async fn run(prepared: Vec<Prepared>, kind: SearchKind, query: &str) -> Result<Option<usize>, SearchError> {
+pub(super) async fn run(prepared: Vec<Prepared<'static>>, kind: SearchKind, query: &str) -> Result<Option<usize>, SearchError> {
 	let options = SkimOptionsBuilder::default()
 		.query(query.to_owned())
 		.preview(String::new()) // skim only asks items for a preview when a global one is set
@@ -49,7 +49,7 @@ fn picker_error(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Searc
 }
 
 struct Item {
-	prepared: Prepared,
+	prepared: Prepared<'static>,
 	kind: SearchKind,
 }
 impl SkimItem for Item {
