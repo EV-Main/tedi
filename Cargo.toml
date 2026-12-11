@@ -101,14 +101,14 @@ xdg = "3.0.0"
 dioxus = "0.7"
 dioxus-fullstack = "0.7"
 dioxus-server = "0.7"                                     # `#[server]` names it in what it expands to
-ev_lib = { version = "0.37.0", default-features = false }
-ev_lib_classes = "0.20"
+ev_lib = { version = "0.38.0", default-features = false }
+ev_lib_classes = "0.21"
 getrandom = "0.4"
 gloo-timers = "0.4"
 hex = "0.4"
 hmac = "0.13"
 sha2 = "0.11"
-tilers = "0.10"
+tilers = "0.11"
 tokio-stream = "0.1"
 tower-http = "0.7"
 wasm-bindgen = "=0.2.129"                                 # the flake's wasm-bindgen-cli is this version; a skew is a hard error
