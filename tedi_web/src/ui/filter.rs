@@ -22,7 +22,7 @@ use super::{
 	script::ScriptEditor,
 	toast,
 };
-use crate::api::{Item, Kept, Lens, LibraryEdit, WorkspacePart};
+use crate::api::{self, Account, Item, Kept, Lens, LibraryEdit, WorkspacePart};
 
 const FIELDS: [&str; 12] = [
 	"title", "link", "labels", "assignees", "state", "states", "importance", "hours", "kind", "created", "updated", "body",
@@ -220,6 +220,20 @@ fn StartFrom(scope: Slice, onleave: EventHandler<()>) -> Element {
 	let found = |name: &str| name.to_lowercase().contains(&needle.read().to_lowercase());
 	let below: Vec<Offered> = ctx.below(at).into_iter().filter(|o| found(&o.name)).collect();
 	scopes.retain(|s| found(&s.path));
+	let accounts = ctx.setup.read().as_ref().expect("read once setup arrived").accounts;
+	let account = use_resource(move || async move { accounts.then_some(api::account().await) });
+	// the viewer's own account, when the App isn't installed there: GitHub lets its token reach no owner it isn't installed on
+	let uninstalled: Option<(String, String)> = match &*account.read() {
+		Some(Some(Ok(Account {
+			view: ev_lib::accounts::AccountView::SignedIn(signed),
+			scopes,
+		}))) => signed.connections.iter().find_map(|c| {
+			let (login, install) = (c.login.clone()?, c.manage.clone()?); // never connected, or a mock: no App to install
+			(!scopes.iter().any(|s| s.scope.eq_ignore_ascii_case(&login))).then_some((login, install))
+		}),
+		_ => None, // loading, signed out, or unavailable: the account chip says which
+	};
+	let uninstalled = uninstalled.filter(|(login, _)| at.is_none() && found(login));
 	rsx! {
 		span { class: "px-2 pt-1 pb-0.5 text-overline text-ink-soft", "Start from" }
 		div { class: "flex h-7 items-center gap-1.5 rounded-[var(--control-radius)] border border-border-subtle px-2",
@@ -233,7 +247,7 @@ fn StartFrom(scope: Slice, onleave: EventHandler<()>) -> Element {
 		}
 		div { class: "flex max-h-80 flex-col gap-0.5 overflow-y-auto",
 			MenuItem { selected: false, glyph: Glyph::Scope, label: "All repos", meta: count(ctx.open_in(&Slice::default())), onclick: move |_| ctx.start_from(None) }
-			if !below.is_empty() {
+			if !below.is_empty() || uninstalled.is_some() {
 				span { class: "truncate px-2 pt-1.5 pb-0.5 text-overline text-ink-soft", if let Some(at) = at { "in {ctx.called(at)}" } else { "orgs" } }
 			}
 			for o in below {
@@ -248,6 +262,18 @@ fn StartFrom(scope: Slice, onleave: EventHandler<()>) -> Element {
 							move |_| ctx.scope_to(point.clone())
 						},
 					}
+				}
+			}
+			if let Some((login, install)) = uninstalled {
+				a {
+					class: "flex h-7 items-center gap-2 rounded-[var(--control-radius)] px-2 hover:bg-hover",
+					href: "{install}",
+					target: "_blank",
+					rel: "noopener",
+					title: "Install the App on {login} for its repos to reach this board",
+					Icon { glyph: Glyph::User, class: "size-4 text-ink-soft" }
+					span { class: "flex-1 truncate text-left text-body text-ink-soft", "{login}" }
+					span { class: "text-caption text-primary-ink", "install the App" }
 				}
 			}
 			if !scopes.is_empty() {
