@@ -202,7 +202,8 @@ pub struct Board {
 	pub targets: Vec<Target>,
 	/// Shown beside the board, not hidden by it.
 	pub unreadable: Vec<Unreadable>,
-	/// Per `owner/repo`, its labels' colours as last read from GitHub; a label missing here is uncoloured.
+	/// Per `owner/repo` held, those holding no card too, its labels' colours as last read from GitHub; a label missing
+	/// here is uncoloured.
 	pub colors: BTreeMap<String, BTreeMap<String, crate::labels::Color>>,
 	/// Per `owner/repo`, the logins its issues can be assigned to, as last read from GitHub.
 	pub assignable: BTreeMap<String, Vec<String>>,

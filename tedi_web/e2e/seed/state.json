@@ -3118,6 +3118,13 @@
     "h:5",
     "h:8"
    ]
+  },
+  {
+   "owner": "service-arb",
+   "repo": "blank_slate",
+   "names": [
+    "t:bug"
+   ]
   }
  ],
  "milestones": [
@@ -3229,6 +3236,7 @@
     "ev-main/.github",
     "ev-main/devops",
     "ev-main/gitops",
+    "service-arb/blank_slate",
     "service-arb/emulate_phone_cam",
     "service-arb/playbook",
     "service-arb/remote_reviews_automations",

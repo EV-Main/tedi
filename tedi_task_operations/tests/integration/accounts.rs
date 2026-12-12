@@ -341,15 +341,65 @@ fn a_delivery_is_taken_for_what_a_connection_reaches() {
 	let ctx = TestContext::build();
 	seed(&ctx);
 	let (_server, port) = with_alice(&ctx);
-	assert_eq!(deliver(port, "stranger/r"), 204);
+	assert_eq!(deliver(port, json!({ "repository": { "full_name": "stranger/r" } })), 204);
 	ctx.remote_in(
 		("alice", "priv").into(),
 		&parse_virtual("- [ ] Fresh <!-- @alice https://github.com/alice/priv/issues/2 -->\n  body\n"),
 		Some(Seed::new(100)),
 	);
 	ctx.remote_tokens(&[("ka", "alice", &["alice/priv"])]);
-	assert_eq!(deliver(port, "alice/priv"), 202);
+	assert_eq!(deliver(port, json!({ "repository": { "full_name": "alice/priv" } })), 202);
 	until("it is pulled", || board(port, "alice").contains("Fresh"));
+}
+
+#[test]
+fn a_repo_reached_holding_nothing_yet_is_on_the_board_of_whom_it_reaches() {
+	let ctx = TestContext::build();
+	ctx.remote_labels("alice", "fresh", &["bug"]);
+	seed(&ctx);
+	ctx.remote_tokens(&[("ka", "alice", &["alice/priv", "o/r", "alice/fresh"]), ("kb", "bob", &[]), ("kc", "carol", &["alice/priv"])]);
+	let (_server, port) = with_alice(&ctx);
+	let held = |user: &str| {
+		let head: Value = serde_json::from_str(board(port, user).lines().next().unwrap()).unwrap();
+		head["Part"]["Head"]["colors"].get("alice/fresh").is_some()
+	};
+	until("it is pulled", || held("alice"));
+	until("carol reaches alice's", || board(port, "carol").contains("Secret plan"));
+	assert!(!held("carol"), "nor is it anyone else's");
+}
+
+#[test]
+fn an_installation_changed_is_pulled_for_whom_it_concerns_as_github_tells_it() {
+	let ctx = TestContext::build();
+	ctx.remote_labels("alice", "fresh", &["bug"]);
+	ctx.remote_labels("neworg", "x", &["bug"]);
+	seed(&ctx);
+	let (_server, port) = with_alice(&ctx);
+	let reaches = |user: &str, repo: &str| {
+		account(port, user)["scopes"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.any(|s| s["repos"].as_array().unwrap().contains(&json!(repo)))
+	};
+	until("carol reaches alice's", || reaches("carol", "alice/priv"));
+	until("bob is pulled", || {
+		account(port, "bob")["view"]["handle"] == "@bob" && call(port, "GET", "/api/setup", Some("bob"), None).1.contains("\"2\":\"bob\"")
+	});
+	ctx.remote_tokens(&[
+		("ka", "alice", &["alice/priv", "o/r", "alice/fresh"]),
+		("kb", "bob", &["neworg/x"]),
+		("kc", "carol", &["alice/priv", "alice/fresh"]),
+	]);
+	let installation = |owner: &str, sender: u64| json!({ "action": "added", "installation": { "id": 7, "account": { "login": owner } }, "sender": { "id": sender } });
+
+	assert_eq!(deliver(port, installation("stranger", 999)), 204, "the App is public: anyone's install delivers here");
+	assert_eq!(deliver(port, installation("alice", crate::common::github_id("alice"))), 202);
+	until("alice reaches the repo chosen since", || reaches("alice", "alice/fresh"));
+	until("so does carol, whom alice's install reaches too", || reaches("carol", "alice/fresh"));
+	assert!(!reaches("bob", "neworg/x"), "neworg's install is none of alice's");
+	assert_eq!(deliver(port, installation("neworg", crate::common::github_id("bob"))), 202);
+	until("bob reaches where he installed it", || reaches("bob", "neworg/x"));
 }
 
 #[test]

@@ -324,3 +324,12 @@ test("what is edited right before leaving is kept, and nothing asks", async ({ p
     expect(back.ok(), await back.text()).toBe(true);
   }
 });
+
+test("a scope is offered every repo reached, one holding no issue yet too", async ({ page }) => {
+  await page.goto("/");
+  await scoping(page);
+  const repos = editor(page).getByPlaceholder(/^filter, or type a pattern/);
+  await repos.fill("blank");
+  await editor(page).getByRole("button", { name: "service-arb/blank_slate" }).click();
+  await expect(editor(page).getByTitle("Drop service-arb/blank_slate")).toBeVisible();
+});

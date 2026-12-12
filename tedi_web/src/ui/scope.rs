@@ -195,7 +195,7 @@ pub(super) fn ScopeEditor(editing: Editing, on_done: EventHandler<()>) -> Elemen
 	let nested = initial.children.clone();
 	let close = move || on_done.call(());
 	let board = ctx.board.read();
-	let mut known: Vec<String> = board.cards.iter().map(|c| c.link.project().to_string()).collect();
+	let mut known: Vec<String> = board.cards.iter().map(|c| c.link.project().to_string()).chain(board.colors.keys().cloned()).collect();
 	known.extend(known.clone().iter().map(|r| format!("{}/*", r.split('/').next().expect("owner/repo"))));
 	drop(board);
 	known.sort();

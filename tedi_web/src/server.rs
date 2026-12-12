@@ -1235,13 +1235,28 @@ async fn webhook(headers: HeaderMap, body: Bytes) -> StatusCode {
 	#[derive(serde::Deserialize)]
 	struct Delivery {
 		repository: Option<Repository>,
+		installation: Option<Installation>,
+		sender: Option<Sender>,
 	}
 	#[derive(serde::Deserialize)]
 	struct Repository {
 		full_name: String,
 	}
+	#[derive(serde::Deserialize)]
+	struct Installation {
+		/// Named by the events of the installation itself alone: each other names its id.
+		account: Option<InstalledOn>,
+	}
+	#[derive(serde::Deserialize)]
+	struct InstalledOn {
+		login: String,
+	}
+	#[derive(serde::Deserialize)]
+	struct Sender {
+		id: u64,
+	}
 	match serde_json::from_slice::<Delivery>(&body) {
-		Ok(Delivery { repository: Some(repo) }) => {
+		Ok(Delivery { repository: Some(repo), .. }) => {
 			let owner = repo.full_name.split_once('/').map_or(repo.full_name.as_str(), |(owner, _)| owner);
 			let watch: &[String] = match &settings().viewer {
 				Viewer::Operator { watch } => watch,
@@ -1263,7 +1278,43 @@ async fn webhook(headers: HeaderMap, body: Bytes) -> StatusCode {
 				}
 			}
 		}
-		Ok(Delivery { repository: None }) => StatusCode::NO_CONTENT, // an org- or app-level event: no repo's issues moved
+		Ok(Delivery {
+			repository: None,
+			installation: Some(Installation { account: Some(owner) }),
+			sender,
+		}) => {
+			// what the App reaches on `owner` moved: whoever reaches it through that, and whoever moved it, reach anew
+			let watched = match &settings().viewer {
+				Viewer::Operator { watch } => watch.iter().any(|w| w.eq_ignore_ascii_case(&owner.login)),
+				Viewer::GitHub { .. } | Viewer::Profile(_) => false,
+			};
+			if watched {
+				announce(Pull::Watched(owner.login));
+				return StatusCode::ACCEPTED;
+			}
+			let concerned = accounts::naming(&owner.login).and_then(|mut keys| {
+				if let Some(Sender { id }) = sender
+					&& accounts::read(&id.to_string())?.is_some()
+				{
+					keys.push(id.to_string());
+				}
+				Ok(keys.into_iter().collect::<BTreeSet<String>>())
+			});
+			match concerned {
+				Ok(keys) if keys.is_empty() => StatusCode::NO_CONTENT, // the App is public: anyone's install delivers here
+				Ok(keys) => {
+					for key in keys {
+						announce(Pull::Account(key));
+					}
+					StatusCode::ACCEPTED
+				}
+				Err(e) => {
+					tracing::error!("a delivery of {}'s installation: {e:#}", owner.login);
+					StatusCode::INTERNAL_SERVER_ERROR
+				}
+			}
+		}
+		Ok(Delivery { repository: None, .. }) => StatusCode::NO_CONTENT, // an org- or app-level event: no repo's issues moved
 		Err(_) => StatusCode::BAD_REQUEST,
 	}
 }

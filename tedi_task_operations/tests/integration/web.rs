@@ -27,8 +27,8 @@ const CONFIG_REPO: &str = "o/config";
 pub(crate) const GATED: &[&str] = &["--origin", ORIGIN];
 
 const ORIGIN: &str = "{origin}";
-pub(crate) fn deliver(port: u16, repo: &str) -> u16 {
-	let body = format!(r#"{{"repository":{{"full_name":"{repo}"}}}}"#);
+pub(crate) fn deliver(port: u16, body: serde_json::Value) -> u16 {
+	let body = body.to_string();
 	let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
 	mac.update(body.as_bytes());
 	let signature = hex::encode(mac.finalize().into_bytes());
@@ -272,8 +272,8 @@ fn a_delivery_for_a_repo_outside_watch_is_not_pulled() {
 	let ctx = TestContext::build();
 	let (server, port) = serve(&ctx, &format!("watch = [\"o\"]\ngithub_webhook_secret = \"{SECRET}\"\n\n[board]\nviews = []\n"), &[]);
 
-	assert_eq!(deliver(port, "stranger/r"), 204);
-	assert_eq!(deliver(port, "o/r"), 202);
+	assert_eq!(deliver(port, serde_json::json!({ "repository": { "full_name": "stranger/r" } })), 204);
+	assert_eq!(deliver(port, serde_json::json!({ "repository": { "full_name": "o/r" } })), 202);
 	// the puller is serial: once the watched repo is read, the stranger's would have been before it
 	let listed = Instant::now();
 	while !ctx.github_calls().iter().any(|c| c.starts_with("repo_head(o/r")) {

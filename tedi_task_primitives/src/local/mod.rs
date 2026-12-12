@@ -471,8 +471,13 @@ impl Local {
 		Self::save_project_meta(repo_info, &project_meta)
 	}
 
-	/// Each repo with pull requests mirrored, and the bytes they take.
-	pub fn pr_repos() -> std::io::Result<Vec<(RepoInfo, u64)>> {
+	/// Every repo a pull stored, and the bytes its pull requests take where it mirrors any.
+	pub fn pulled_repos() -> std::io::Result<Vec<(RepoInfo, Option<u64>)>> {
+		let size = |path: PathBuf| match std::fs::metadata(path) {
+			Ok(m) => Ok(Some(m.len())),
+			Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(None),
+			Err(e) => Err(e),
+		};
 		let mut out = Vec::new();
 		for owner in std::fs::read_dir(Self::issues_dir())? {
 			let owner = owner?;
@@ -480,13 +485,13 @@ impl Local {
 				continue; // `.git`, `.conflicts`
 			}
 			for repo in std::fs::read_dir(owner.path())? {
-				let repo = repo?;
-				let held = match std::fs::metadata(repo.path().join(PRS_FILE)) {
-					Ok(m) => m.len(),
-					Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => continue, // a repo never pulled, or not a repo dir
-					Err(e) => return Err(e),
-				};
-				out.push((RepoInfo::new(&owner.file_name().to_string_lossy(), &repo.file_name().to_string_lossy()), held));
+				let dir = repo?.path();
+				let prs = size(dir.join(PRS_FILE))?;
+				if prs.is_none() && size(dir.join(".meta.json"))?.is_none() {
+					continue; // a repo never pulled, or not a repo dir
+				}
+				let name = dir.file_name().expect("listed in its owner's dir").to_string_lossy();
+				out.push((RepoInfo::new(&owner.file_name().to_string_lossy(), &name), prs));
 			}
 		}
 		Ok(out)

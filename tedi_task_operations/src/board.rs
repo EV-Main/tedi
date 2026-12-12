@@ -353,14 +353,17 @@ impl<'a> Reading<'a> {
 				}),
 			}
 		}
-		units.extend(Local::pr_repos()?.into_iter().map(|(repo, bytes)| Unit {
-			source: Source {
-				repo: repo.to_string(),
-				holds: Holds::PullRequests,
-			},
-			repo,
-			bytes,
-			roots: Vec::new(),
+		let pulled = Local::pulled_repos()?;
+		units.extend(pulled.iter().filter_map(|&(repo, prs)| {
+			Some(Unit {
+				source: Source {
+					repo: repo.to_string(),
+					holds: Holds::PullRequests,
+				},
+				repo,
+				bytes: prs?,
+				roots: Vec::new(),
+			})
 		}));
 		units.sort_by(|a, b| (a.source.holds, &a.source.repo).cmp(&(b.source.holds, &b.source.repo)));
 
@@ -370,6 +373,9 @@ impl<'a> Reading<'a> {
 				e.insert(held(unit.repo)?);
 				metas.insert(unit.repo, Arc::new(Local::load_project_meta(unit.repo)));
 			}
+		}
+		for (repo, _) in pulled {
+			metas.entry(repo).or_insert_with(|| Arc::new(Local::load_project_meta(repo))); // held with nothing to card: still a repo of the board
 		}
 		Ok(Self {
 			units,

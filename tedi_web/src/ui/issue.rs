@@ -1488,16 +1488,17 @@ fn Recorded(link: IssueLink) -> Element {
 	}
 }
 
-/// GitHub's new issue, its repo a field: suggested from what the workspace's scope holds, any the viewer can create
-/// on taken.
+/// GitHub's new issue, its repo a field: suggested from what the workspace's scope holds, then as typed from every repo
+/// the board holds; any the viewer can create on taken.
 #[component]
 pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 	let ctx = use_context::<Ctx>();
-	let scoped: Vec<RepoInfo> = {
+	let (scoped, held): (Vec<RepoInfo>, Vec<String>) = {
 		let board = ctx.board.read();
 		let within = ctx.within().unwrap_or_default(); // nothing of its scope is on the board: nothing to suggest from it
 		let hits = Query::default().run(&within, &board.cards, ctx.me().as_deref()).expect("an empty search runs");
-		hits.into_iter().map(|i| board.cards[i].link.project()).collect::<BTreeSet<_>>().into_iter().collect()
+		let scoped: Vec<RepoInfo> = hits.into_iter().map(|i| board.cards[i].link.project()).collect::<BTreeSet<_>>().into_iter().collect();
+		(scoped, board.colors.keys().cloned().collect())
 	};
 	let mut typed = use_signal(|| match scoped.as_slice() {
 		[only] => only.to_string(),
@@ -1513,7 +1514,11 @@ pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 	let mut sending = use_signal(|| false);
 	let repo = typed.read().trim().parse::<RepoInfo>().ok(); // not a repo yet: what it holds isn't offered until it is
 	let needle = typed.read().trim().to_lowercase();
-	let hits: Vec<String> = scoped.iter().map(ToString::to_string).filter(|r| r.contains(&needle)).collect();
+	let mut hits: Vec<String> = scoped.iter().map(ToString::to_string).filter(|r| r.contains(&needle)).collect();
+	if !needle.is_empty() {
+		let rest: Vec<String> = held.into_iter().filter(|r| r.to_lowercase().contains(&needle) && !hits.contains(r)).collect();
+		hits.extend(rest);
+	}
 	let mut pick = move |to: String| {
 		if *typed.peek() != to {
 			labels.set(Vec::new());

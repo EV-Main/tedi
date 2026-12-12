@@ -18,9 +18,6 @@ const login = (n: number) => (n < VIEWERS ? "mock_user" : `viewer-${n}`);
 
 const read = (name: string) => JSON.parse(readFileSync(`${here}libraries/${name}.json`, "utf8"));
 
-/** `tok-team`'s repos (seed/state.json): what each viewer's GitHub reaches, as last pulled. */
-const TEAM = ["ev-estate/deeds", "ev-estate/site", "ev-main/.github", "ev-main/devops", "ev-main/gitops", "service-arb/emulate_phone_cam", "service-arb/playbook", "service-arb/remote_reviews_automations", "service-arb/review_archive", "service-arb/site_conductor"];
-
 /** A whole sign-in with the board's stand-in GitHub, as viewer `n`: the session it opens. */
 async function signIn(n: number): Promise<string> {
   const at = `http://127.0.0.1:${SERVER}`;
@@ -49,6 +46,7 @@ export default async function stack({ metadata }: FullConfig) {
 
   // the viewers are people the mock's GitHub knows, which the stand-in reads as the server starts: served anew over them
   const state = JSON.parse(readFileSync(`${HOME}/mock-state.json`, "utf8"));
+  const TEAM: string[] = state.tokens["tok-team"].repos; // what each viewer's GitHub reaches, as last pulled
   for (let n = 0; n < VIEWERS + FRESH; n++) state.tokens[`tok-viewer-${n}`] = { id: id(n), login: login(n), repos: n < VIEWERS ? TEAM : [] };
   writeFileSync(`${HOME}/mock-state.json`, JSON.stringify(state));
   execFileSync(`${here}serve.sh`, ["stop"], { env });

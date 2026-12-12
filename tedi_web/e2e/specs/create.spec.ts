@@ -26,3 +26,12 @@ test("a repo outside the scope is taken as typed, and one nobody can create on i
   await expect(page.getByText(/not created/)).toBeVisible();
   await expect(dialog).toBeVisible();
 });
+
+test("a repo holding no issue yet is suggested as it is typed", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /New issue/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Repo" }).fill("blank_sl");
+  await dialog.getByRole("button", { name: "service-arb/blank_slate", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "Repo" })).toHaveValue("service-arb/blank_slate");
+});
