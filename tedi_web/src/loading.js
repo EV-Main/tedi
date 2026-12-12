@@ -1,14 +1,18 @@
 // What the page shows before the client runs: its frame, empty, and in place of the dock how far the load is.
 (() => {
+	const FAINT = "var(--ink-faint)";
+	const days = [[14, 29, FAINT], [24, 29, "#F59E0B"], [34, 29, FAINT], [44, 29, "#3B82F6"], [14, 38, FAINT], [24, 38, FAINT], [34, 38, "#A855F7"], [44, 38, FAINT], [14, 47, "#F59E0B"], [24, 47, FAINT], [34, 47, FAINT]];
+	// shell.rs's `Mark`
+	const mark = (cls) => `<svg viewBox="0 0 64 64" aria-hidden="true" class="${cls}"><rect x="8" y="12" width="48" height="44" rx="8" fill="none" stroke-width="2.5" class="stroke-ink-faint"/><line x1="8" y1="24" x2="56" y2="24" stroke-width="2.5" class="stroke-ink-faint"/><rect x="19" y="7" width="4" height="10" rx="2" class="fill-ink"/><rect x="41" y="7" width="4" height="10" rx="2" class="fill-ink"/>${days.map(([x, y, fill]) => `<rect x="${x}" y="${y}" width="6" height="6" rx="1.5" style="fill:${fill}"/>`).join("")}<rect x="42" y="45" width="10" height="9" rx="2.5" fill="#22C55E"/><path d="M44.5 49.5 L46.5 51.5 L49.5 47.5" fill="none" stroke="#0B0C0E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 	const frame = document.createElement("div");
 	frame.className = "fixed inset-0 z-10 flex bg-background text-ink";
 	frame.dataset.testid = "frame";
 	frame.innerHTML = `
-		<div class="hidden w-(--size-rail) shrink-0 border-r border-border-subtle bg-card p-2 md:block"><div class="flex h-9 items-center pl-2 text-h3">tedi</div></div>
+		<div class="hidden w-(--size-rail) shrink-0 border-r border-border-subtle bg-card p-2 md:block"><div class="flex h-9 items-center gap-1.25 pl-2 text-h3">${mark("block size-5.5 shrink-0")}tedi</div></div>
 		<div class="flex min-w-0 flex-1 flex-col">
 			<div class="h-(--size-topbar) shrink-0 border-b border-border-subtle bg-muted"></div>
 			<div class="flex flex-1 flex-col items-center justify-center gap-8 text-primary-ink">
-				<span data-slot="logo" aria-hidden="true" class="hidden h-11 [[data-mark]_&]:block" style="background-color:currentColor;mask:var(--brand-mark) center/contain no-repeat;aspect-ratio:var(--brand-aspect,1)"></span>
+				<div data-slot="logo">${mark("block size-14")}</div>
 				<div role="progressbar" aria-label="Loading" aria-valuenow="0" class="flex w-48 max-w-[60%] flex-col items-center gap-6">
 					<div class="h-px w-full overflow-hidden bg-border"><div class="h-full bg-current" style="width:0"></div></div>
 					<span class="pl-[0.2em] text-mono-s tracking-[0.2em] text-ink-soft">0%</span>
@@ -17,10 +21,6 @@
 		</div>`;
 	const bar = frame.querySelector("[role]");
 	document.documentElement.append(frame); // the body isn't parsed yet
-	requestAnimationFrame(() => {
-		// the first frame: the theme's sheet has loaded
-		document.documentElement.toggleAttribute("data-mark", !!getComputedStyle(frame).getPropertyValue("--brand-mark"));
-	});
 
 	// a load's stages; each is guessed to take what it took the last time, unless the part of it done tells how long the rest takes
 	const stages = ["page", "client", "start", "board", "cards"];

@@ -241,7 +241,7 @@ fn Brand() -> Element {
 	rsx! {
 		div { class: "flex h-9 shrink-0 items-center gap-2 pr-1 pl-2",
 			div { class: "flex items-center gap-1.25", title: running,
-				Mark {}
+				Mark { class: "block size-5.5 shrink-0" }
 				span { class: "text-h3 text-ink", "tedi" }
 			}
 			div { class: "flex-1" }
@@ -259,7 +259,7 @@ fn Brand() -> Element {
 
 /// tedi's mark: a month of days done in colour, today's ticked.
 #[component]
-fn Mark() -> Element {
+pub(super) fn Mark(class: &'static str) -> Element {
 	const FAINT: &str = "var(--ink-faint)";
 	const DAYS: [(u8, u8, &str); 11] = [
 		(14, 29, FAINT),
@@ -275,7 +275,7 @@ fn Mark() -> Element {
 		(34, 47, FAINT),
 	];
 	rsx! {
-		svg { view_box: "0 0 64 64", "aria-hidden": "true", class: "block size-5.5 shrink-0",
+		svg { view_box: "0 0 64 64", "aria-hidden": "true", class,
 			rect { x: "8", y: "12", width: "48", height: "44", rx: "8", fill: "none", stroke_width: "2.5", class: "stroke-ink-faint" }
 			line { x1: "8", y1: "24", x2: "56", y2: "24", stroke_width: "2.5", class: "stroke-ink-faint" }
 			rect { x: "19", y: "7", width: "4", height: "10", rx: "2", class: "fill-ink" }

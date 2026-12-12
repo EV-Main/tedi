@@ -6,7 +6,6 @@ use std::{
 };
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::Logo;
 use strum::IntoEnumIterator as _;
 use tedi_core::{
 	IssueLink, MilestoneLink, NodeLink,
@@ -22,6 +21,7 @@ use super::{
 	issue::Markdown,
 	kit::MenuItem,
 	route::Go,
+	shell::Mark,
 	sprint_panel,
 	toolbar::ViewToolbar,
 	window::{Viewport, Window, window},
@@ -169,7 +169,7 @@ fn Loader(need: Need) -> Element {
 	let percent = need.part(&progress, &ctx.board.read()).map_or(99, |part| super::shown(progress.head, part, ctx.began, now())); // all here, and drawn with the next
 	rsx! {
 		div { class: "flex flex-1 flex-col items-center justify-center gap-8",
-			div { class: "hidden text-primary-ink [[data-mark]_&]:block", Logo { class: "block h-11" } }
+			div { "data-slot": "logo", Mark { class: "block size-14" } }
 			div { role: "progressbar", aria_label: "Loading", aria_valuenow: "{percent}", class: "flex w-48 max-w-[60%] flex-col items-center gap-6",
 				div { class: "h-px w-full overflow-hidden bg-border", div { class: "h-full bg-primary-ink", style: "width: {percent}%" } }
 				span { class: "pl-[0.2em] text-mono-s tracking-[0.2em] text-ink-soft", "{percent}%" }

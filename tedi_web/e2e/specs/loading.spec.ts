@@ -203,12 +203,7 @@ test.describe("what waits for the board is the views on screen, each for what it
 
 });
 
-test("the theme's mark is over the bar", async ({ page }) => {
-  const svg = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><path d="M0 0h2v1H0z"/></svg>');
-  await page.route(/\/assets\/.*\.css$/, async (route) => {
-    const sheet = await route.fetch();
-    await route.fulfill({ response: sheet, body: `${await sheet.text()} :root { --brand-mark: url("data:image/svg+xml,${svg}"); --brand-aspect: 2 / 1 }` });
-  });
+test("tedi's mark is over the bar", async ({ page }) => {
   await hold(page);
   await page.goto("/");
   for (const within of [page.getByTestId("frame"), tile(page)]) {
@@ -216,7 +211,7 @@ test("the theme's mark is over the bar", async ({ page }) => {
     await expect(mark).toBeVisible();
     const [m, b] = [(await mark.boundingBox())!, (await bars(within).first().boundingBox())!];
     expect(m.y + m.height).toBeLessThan(b.y);
-    expect(m.width).toBeCloseTo(2 * m.height);
+    expect(m.width).toBeCloseTo(m.height);
     await release(page, "client", 8);
   }
 });
