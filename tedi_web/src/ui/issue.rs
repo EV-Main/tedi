@@ -1512,6 +1512,17 @@ pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 	let mut parents = use_signal(Vec::<String>::new);
 	let mut more = use_signal(|| false);
 	let mut sending = use_signal(|| false);
+	let mut fields = use_signal(|| None::<web_sys::Element>);
+	let focus = move |field: &str| {
+		let held = fields.peek();
+		let el = held
+			.as_ref()
+			.expect("mounted with the dialog")
+			.query_selector(field)
+			.expect("a valid selector")
+			.expect("rendered with the dialog");
+		el.unchecked_into::<web_sys::HtmlElement>().focus().expect("a field takes focus");
+	};
 	let repo = typed.read().trim().parse::<RepoInfo>().ok(); // not a repo yet: what it holds isn't offered until it is
 	let needle = typed.read().trim().to_lowercase();
 	let mut hits: Vec<String> = scoped.iter().map(ToString::to_string).filter(|r| r.contains(&needle)).collect();
@@ -1620,7 +1631,13 @@ pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 								onkeydown: {
 									let first = hits.first().cloned();
 									move |e: KeyboardEvent| match e.key() {
-										Key::Enter if suggesting() && let Some(first) = first.clone() => pick(first),
+										Key::Enter => {
+											e.prevent_default();
+											if suggesting() && let Some(first) = first.clone() {
+												pick(first);
+											}
+											focus("input");
+										}
 										Key::Escape if suggesting() => {
 											e.stop_propagation();
 											suggesting.set(false);
@@ -1651,7 +1668,7 @@ pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 				}
 				if let Some(e) = unreadable { span { class: "text-caption text-accent-warn", "{e}" } }
 				div { class: "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto @2xl:flex-row",
-					div { class: "flex min-w-0 flex-1 flex-col gap-3",
+					div { class: "flex min-w-0 flex-1 flex-col gap-3", onmounted: move |e| fields.set(Some(e.as_web_event())),
 						input {
 							class: "h-9 rounded-[var(--control-radius)] border border-input bg-transparent px-2 text-h2 text-ink outline-none placeholder:text-ink-faint focus:border-ring",
 							aria_label: "Title",
@@ -1659,6 +1676,10 @@ pub(super) fn NewIssue(onclose: EventHandler<()>) -> Element {
 							autofocus: true,
 							value: title(),
 							oninput: move |e: FormEvent| title.set(e.value()),
+							onkeydown: move |e: KeyboardEvent| if e.key() == Key::Enter {
+								e.prevent_default();
+								focus("textarea");
+							},
 						}
 						Draft { text: body(), placeholder: "Type your description here…", oninput: move |v| body.set(v), onsave: move |()| create() }
 					}
