@@ -742,6 +742,7 @@ fn Chooser(label: String, title: String, choices: Vec<Choice>, picked: Vec<Strin
 		false => Vec::new(),
 	};
 	let first = hits.first().cloned();
+	let close = turn.clone();
 	rsx! {
 		span { class: "contents", "data-hotkey": hotkey,
 		Popover { open: open(), on_open_change: move |v| turn(v),
@@ -762,12 +763,15 @@ fn Chooser(label: String, title: String, choices: Vec<Choice>, picked: Vec<Strin
 						value: needle(),
 						oninput: move |e| needle.set(e.value()),
 						onkeydown: {
-							let mut toggle = toggle.clone();
+							let (mut toggle, mut close) = (toggle.clone(), close.clone());
 							move |e: KeyboardEvent| {
 								if e.key() == Key::Enter
 									&& let Some(first) = &first
 								{
 									toggle(first);
+									if first.alone {
+										close(false); // a field taking one value is done once it has it
+									}
 								}
 							}
 						},
