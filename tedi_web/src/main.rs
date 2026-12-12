@@ -12,6 +12,7 @@ fn main() {
 	dioxus::launch(|| {
 		rsx! {
 			document::Title { "tedi" }
+			document::Link { rel: "icon", r#type: "image/svg+xml", href: asset!("/src/icon.svg") }
 			tedi_web::ui::App {}
 		}
 	});

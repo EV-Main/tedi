@@ -2,7 +2,7 @@
 //! open workspace's name above the dock.
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::{Logo, Popover, PopoverContent, PopoverTrigger, Sheet, SheetContent};
+use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger, Sheet, SheetContent};
 use tedi_core::{IssueLink, board::Slice, conflict::Edited};
 use tilers::dioxus::{Band, PanelId};
 
@@ -240,8 +240,8 @@ fn Brand() -> Element {
 	});
 	rsx! {
 		div { class: "flex h-9 shrink-0 items-center gap-2 pr-1 pl-2",
-			div { class: "flex items-center gap-1.5", title: running,
-				Logo { class: "block h-4 text-primary-ink" }
+			div { class: "flex items-center gap-1.25", title: running,
+				Mark {}
 				span { class: "text-h3 text-ink", "tedi" }
 			}
 			div { class: "flex-1" }
@@ -253,6 +253,38 @@ fn Brand() -> Element {
 				"Jump…"
 				Kbd { "⌘K" }
 			}
+		}
+	}
+}
+
+/// tedi's mark: a month of days done in colour, today's ticked.
+#[component]
+fn Mark() -> Element {
+	const FAINT: &str = "var(--ink-faint)";
+	const DAYS: [(u8, u8, &str); 11] = [
+		(14, 29, FAINT),
+		(24, 29, "#F59E0B"),
+		(34, 29, FAINT),
+		(44, 29, "#3B82F6"),
+		(14, 38, FAINT),
+		(24, 38, FAINT),
+		(34, 38, "#A855F7"),
+		(44, 38, FAINT),
+		(14, 47, "#F59E0B"),
+		(24, 47, FAINT),
+		(34, 47, FAINT),
+	];
+	rsx! {
+		svg { view_box: "0 0 64 64", "aria-hidden": "true", class: "block size-5.5 shrink-0",
+			rect { x: "8", y: "12", width: "48", height: "44", rx: "8", fill: "none", stroke_width: "2.5", class: "stroke-ink-faint" }
+			line { x1: "8", y1: "24", x2: "56", y2: "24", stroke_width: "2.5", class: "stroke-ink-faint" }
+			rect { x: "19", y: "7", width: "4", height: "10", rx: "2", class: "fill-ink" }
+			rect { x: "41", y: "7", width: "4", height: "10", rx: "2", class: "fill-ink" }
+			for (x, y, fill) in DAYS {
+				rect { key: "{x}-{y}", x: "{x}", y: "{y}", width: "6", height: "6", rx: "1.5", style: "fill: {fill}" }
+			}
+			rect { x: "42", y: "45", width: "10", height: "9", rx: "2.5", fill: "#22C55E" }
+			path { d: "M44.5 49.5 L46.5 51.5 L49.5 47.5", fill: "none", stroke: "#0B0C0E", stroke_width: "1.8", stroke_linecap: "round", stroke_linejoin: "round" }
 		}
 	}
 }
