@@ -6,6 +6,7 @@ authors.workspace = true
 description = "Workflow hooks for tedi: builtins, and shared libraries over a C ABI"
 license.workspace = true
 repository.workspace = true
+include = ["src/**/*", "README.md", "presets/kanban.toml", "presets/pull_requests.toml"]
 
 [dependencies]
 jiff.workspace = true

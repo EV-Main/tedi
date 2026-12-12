@@ -6,6 +6,7 @@ authors.workspace = true
 description = "Remote-service adapters (GitHub, Clockify) for tedi"
 license.workspace = true
 repository.workspace = true
+include = ["src/**/*"]
 
 [package.metadata.cargo-machete]
 ignored = ["tracing-error"]

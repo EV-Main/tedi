@@ -822,6 +822,9 @@ fn Labels(colors: BTreeMap<String, Color>, held: Vec<String>, onpick: Option<Eve
 	prefixes.rotate_left(unprefixed); // those with none last
 	let heading = |p: &Option<String>| p.clone().unwrap_or_else(|| "other".to_string());
 	let alone = |p: &Option<String>| {
+		if p.as_deref() == Some("c") {
+			return true; // picked as one, though an edit holding two isn't refused
+		}
 		let two: Vec<&String> = names.iter().copied().filter(|n| prefix(n) == *p).take(2).collect();
 		two.len() == 2 && check(&two).is_err()
 	};
