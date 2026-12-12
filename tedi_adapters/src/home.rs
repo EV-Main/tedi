@@ -12,7 +12,7 @@ use tedi_core::{
 };
 
 /// `<rev> <the commit's unix time>`, given by the flake's build; none: a build no commit was named to (`cargo b`).
-const BUILD: Option<&str> = option_env!("TEDI_BUILD");
+pub const BUILD: Option<&str> = option_env!("TEDI_BUILD");
 
 const BUILD_HEADER: &str = "tedi-build";
 #[derive(Debug, thiserror::Error)]

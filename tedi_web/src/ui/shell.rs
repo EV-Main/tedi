@@ -2,7 +2,7 @@
 //! open workspace's name above the dock.
 
 use dioxus::prelude::*;
-use ev_lib::uikit_dioxus::{Popover, PopoverContent, PopoverTrigger, Sheet, SheetContent};
+use ev_lib::uikit_dioxus::{Logo, Popover, PopoverContent, PopoverTrigger, Sheet, SheetContent};
 use tedi_core::{IssueLink, board::Slice, conflict::Edited};
 use tilers::dioxus::{Band, PanelId};
 
@@ -226,13 +226,24 @@ fn Unreadable() -> Element {
 	}
 }
 
-/// "tedi", and the command palette behind "Jump… ⌘K".
+/// "tedi", what it runs on its hover, and the command palette behind "Jump… ⌘K".
 #[component]
 fn Brand() -> Element {
 	let ctx = use_context::<Ctx>();
+	let running = ctx.setup.read().as_ref().map(|s| {
+		let built = s.build.as_deref().map_or("a dev build".to_string(), |b| {
+			let (rev, at) = b.split_once(' ').expect("the flake names a build `<rev> <unix time>`");
+			let at = jiff::Timestamp::from_second(at.parse().expect("a unix time")).expect("a commit's time is in range");
+			format!("{rev}, committed {}", at.strftime("%Y-%m-%d %H:%M UTC"))
+		});
+		s.release.as_ref().map_or(built.clone(), |r| format!("{r} · {built}"))
+	});
 	rsx! {
 		div { class: "flex h-9 shrink-0 items-center gap-2 pr-1 pl-2",
-			span { class: "text-h3 text-ink", "tedi" }
+			div { class: "flex items-center gap-1.5", title: running,
+				Logo { class: "block h-4 text-primary-ink" }
+				span { class: "text-h3 text-ink", "tedi" }
+			}
 			div { class: "flex-1" }
 			button {
 				r#type: "button",

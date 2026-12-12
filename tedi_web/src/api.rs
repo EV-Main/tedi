@@ -44,6 +44,10 @@ pub struct Setup {
 	pub workspaces: BTreeMap<String, Workspace>,
 	/// The team's, as an address names them.
 	pub ids: BTreeMap<String, Item>,
+	/// The release tag this instance was deployed as (`IMAGE_TAG`, kept by Flux). None: not deployed from a release.
+	pub release: Option<String>,
+	/// `<rev> <the commit's unix time>`. None: built outside the flake.
+	pub build: Option<String>,
 }
 
 /// A layout: what cards are boxed by, a grouping's groups, or where they sit on the chain below the workspace's scope (`chain`).

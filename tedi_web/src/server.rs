@@ -238,6 +238,12 @@ pub async fn setup(headers: &HeaderMap) -> Result<Setup> {
 		filters: s.filters.clone(),
 		workspaces: s.workspaces.clone(),
 		ids: addressed(team_items(s).into_keys()).map(|item| (id("team", &item), item)).collect(),
+		release: match std::env::var("IMAGE_TAG") {
+			Ok(tag) => Some(tag),
+			Err(std::env::VarError::NotPresent) => None,
+			Err(e) => bail!("IMAGE_TAG: {e}"),
+		},
+		build: tedi_adapters::home::BUILD.map(str::to_string),
 	})
 }
 
