@@ -56,6 +56,7 @@ impl Merge for Issue {
 		// Get timestamps, initializing pending issues to default
 		let self_ts = self.identity.timestamps().cloned().unwrap_or_default();
 		let other_ts = other.identity.timestamps().cloned().unwrap_or_default();
+		let mut ts = self_ts.clone(); // a value taken from `other` keeps its date: a rule reads when it changed
 
 		// Helper closure: returns true if other dominates self for this field
 		let dominated_by = |self_field_ts: Option<Timestamp>, other_field_ts: Option<Timestamp>| -> bool {
@@ -72,11 +73,13 @@ impl Merge for Issue {
 		// Merge title
 		if dominated_by(self_ts.title, other_ts.title) {
 			self.contents.title = other.contents.title.clone();
+			ts.title = other_ts.title;
 		}
 
 		// Merge labels
 		if dominated_by(self_ts.labels, other_ts.labels) {
 			self.contents.labels = other.contents.labels.clone();
+			ts.labels = other_ts.labels;
 		}
 
 		// Merge description (body + blockers)
@@ -91,20 +94,24 @@ impl Merge for Issue {
 				}
 			}
 			self.contents.blockers = other.contents.blockers.clone();
+			ts.description = other_ts.description;
 			self.contents.blockers.set_state = blocker_set_state; // it's not invalid for remote to change local contents, even if we requested blocker set for them. It's possible that their values didn't actually change, while remote did. And then it's still reasonable to say that user semantically wanted _blockers section_ on this issue to be set; while not having had expressed opinions about contents.
 		}
 
 		// Merge state
 		if dominated_by(self_ts.state, other_ts.state) {
 			self.contents.state = other.contents.state.clone();
+			ts.state = other_ts.state;
 		}
 
 		if dominated_by(self_ts.assignees, other_ts.assignees) {
 			self.contents.assignees = other.contents.assignees.clone();
+			ts.assignees = other_ts.assignees;
 		}
 
 		if dominated_by(self_ts.related, other_ts.related) {
 			self.contents.related = other.contents.related.clone();
+			ts.related = other_ts.related;
 		}
 
 		// Merge comments (excluding body which is first comment)
@@ -115,6 +122,7 @@ impl Merge for Issue {
 			// Replace all non-body comments with other's
 			let self_body = self.contents.comments.first().cloned();
 			self.contents.comments = other.contents.comments.clone();
+			ts.comments = other_ts.comments.clone();
 			// Restore self's body if we didn't take other's description
 			if !dominated_by(self_ts.description, other_ts.description)
 				&& let Some(body) = self_body
@@ -127,25 +135,9 @@ impl Merge for Issue {
 			}
 		}
 
-		// Update timestamps on self to reflect the merge
-		//DEPRECATE: if `self.post_update` correctly takes care of this
-		//if let Some(linked) = self.identity.mut_linked_issue_meta() {
-		//	if dominated_by(self_ts.title, other_ts.title) {
-		//		linked.timestamps.title = other_ts.title;
-		//	}
-		//	if dominated_by(self_ts.labels, other_ts.labels) {
-		//		linked.timestamps.labels = other_ts.labels;
-		//	}
-		//	if dominated_by(self_ts.description, other_ts.description) {
-		//		linked.timestamps.description = other_ts.description;
-		//	}
-		//	if dominated_by(self_ts.state, other_ts.state) {
-		//		linked.timestamps.state = other_ts.state;
-		//	}
-		//	if dominated_by(self_comments_ts, other_comments_ts) {
-		//		linked.timestamps.comments = other_ts.comments.clone();
-		//	}
-		//}
+		if let Some(linked) = self.identity.mut_linked_issue_meta() {
+			linked.timestamps = ts;
+		}
 
 		// Merge children by selector
 		merge_children(&mut self.children, &other.children, force)?;

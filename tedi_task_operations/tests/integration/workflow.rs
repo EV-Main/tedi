@@ -122,6 +122,19 @@ fn kanban_follows_the_status_github_holds() {
 	"#);
 }
 
+/// A pull bringing a close of an issue stored open dates the close by GitHub's event: a day ago is no week ago.
+#[tokio::test]
+async fn a_close_pulled_onto_a_stored_issue_lands_done() {
+	let ctx = TestContext::build();
+	configure(&ctx, KANBAN);
+	ctx.consensus(&parse_virtual(ISSUE), None).await;
+	ctx.remote(&parse_virtual(&ISSUE.replacen("[ ]", "[x]", 1)), Some(Seed::new(0)));
+	hold(&ctx, "o/r", serde_json::json!({ "kanban": { "1": "triage" } }));
+
+	pull(&ctx, 1);
+	assert_eq!(states(&ctx, "o/r"), r#"{"kanban":{"1":"done"}}"#);
+}
+
 /// Where `kanban` puts pull request #2, in `state`, closed `closed_days_ago`.
 fn place_pr(state: PrState, closed_days_ago: Option<i64>) -> String {
 	let ctx = TestContext::build();
