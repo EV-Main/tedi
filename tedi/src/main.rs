@@ -86,12 +86,21 @@ enum Commands {
 }
 
 fn main() {
-	// `tedi web` runs syncs on threads it doesn't spawn (dioxus' server-fn pool), and a sync's futures run deeper than std's 2MiB
+	// a sync's futures run deeper than std's 2MiB, and in a debug build than the main thread's 8MiB: every thread gets this,
+	// `tedi web`'s too, which it doesn't spawn (dioxus' server-fn pool)
+	const STACK: usize = 64 << 20;
 	if std::env::var_os("RUST_MIN_STACK").is_none() {
 		// SAFETY: first thing in the process: no other thread exists to read the environment
-		unsafe { std::env::set_var("RUST_MIN_STACK", (8 << 20).to_string()) };
+		unsafe { std::env::set_var("RUST_MIN_STACK", STACK.to_string()) };
 	}
-	tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime builds").block_on(run());
+	let ran = std::thread::Builder::new()
+		.stack_size(STACK)
+		.spawn(|| tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime builds").block_on(run()))
+		.expect("a thread spawns")
+		.join();
+	if let Err(panic) = ran {
+		std::panic::resume_unwind(panic);
+	}
 }
 /// `<workflow>/<bucket>[/<bucket>…]`
 fn placement(s: &str) -> Result<(String, tedi_core::workflow::State), String> {

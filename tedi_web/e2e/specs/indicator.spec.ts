@@ -7,6 +7,7 @@ test.describe.configure({ mode: "serial" }); // they edit the one GitHub every t
 const MOCK = "/tmp/tedi-e2e-specs/mock-state.json"; // stack.ts's
 const LATER = "2026-11-23T11:00:00Z"; // past the seed, before the mock's clock
 const LATEST = "2026-11-23T11:30:00Z"; // a pull asks only for what moved past what it holds
+const PULLED = { timeout: 20_000 }; // a whole account's pull, in a debug build
 
 const tab = (page: Page, panel: string) => page.locator(`.tl-tab[data-panel="${panel}"]`);
 const badge = (page: Page, panel: string) => tab(page, panel).locator("[data-badge]");
@@ -41,12 +42,12 @@ test("a view behind another tab counts what waits for review, and counts anew as
   const opened = (number: number, state: string, at: string) => (github: any) =>
     github.pull_requests.push({ owner: "ev-estate", repo: "site", pr: { number, title: `photos, part ${number}`, body: "", state, author: "valeratrades", assignees: [], labels: [], closes: [], updated_at: at, closed_at: null } });
   await github(page, opened(90, "open", LATER));
-  await expect(badge(page, "view:Reviews")).toHaveText("1");
+  await expect(badge(page, "view:Reviews")).toHaveText("1", PULLED);
   await github(page, (state) => {
     opened(91, "open", LATEST)(state);
     opened(92, "draft", LATEST)(state);
   });
-  await expect(badge(page, "view:Reviews")).toHaveText("2");
+  await expect(badge(page, "view:Reviews")).toHaveText("2", PULLED);
 });
 
 test("what was assigned to me since I last looked is counted until the view is on screen, and stays seen", async ({ page }) => {
@@ -65,7 +66,7 @@ test("what was assigned to me since I last looked is counted until the view is o
     issue.assignees = ["mock_user"];
     issue.assignees_timestamp = LATER;
   });
-  await expect(badge(page, "view:Mine")).toHaveText("1");
+  await expect(badge(page, "view:Mine")).toHaveText("1", PULLED);
 
   await tab(page, "view:Mine").click();
   await expect(badge(page, "view:Mine")).toHaveCount(0);
