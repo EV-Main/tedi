@@ -6,7 +6,7 @@ authors.workspace = true
 description = "Starlark a workflow's buckets and a board's views run on their inputs"
 license.workspace = true
 repository.workspace = true
-include = ["src/lib.rs", "README.md"]
+include = ["src/lib.rs", "/README.md"]
 
 [dependencies]
 allocative.workspace = true
