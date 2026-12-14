@@ -15,23 +15,23 @@ members = [
 ]
 
 [workspace.package]
-version = "0.20.1"
+version = "0.20.2"
 edition = "2024"
 authors = ["Valeriy Sakharov <valeratrades@gmail.com>"]
 license = "BlueOak-1.0.0"
 repository = "https://github.com/EV-Main/tedi"
 
 [workspace.dependencies]
-tedi_adapters = { path = "tedi_adapters", version = "0.20.1" }
-tedi_core = { path = "tedi_core", version = "0.20.1" }
-tedi_eval = { path = "tedi_eval", version = "0.20.1" }
-tedi_hooks = { path = "tedi_hooks", version = "0.20.1" }
-tedi_md = { path = "tedi_md", version = "0.20.1" }
-tedi_script = { path = "tedi_script", version = "0.20.1" }
-tedi_task_operations = { path = "tedi_task_operations", version = "0.20.1" }
-tedi_task_primitives = { path = "tedi_task_primitives", version = "0.20.1" }
-tedi_utils = { path = "tedi_utils", version = "0.20.1", default-features = false }
-tedi_web = { path = "tedi_web", version = "0.20.1" }
+tedi_adapters = { path = "tedi_adapters", version = "0.20.2" }
+tedi_core = { path = "tedi_core", version = "0.20.2" }
+tedi_eval = { path = "tedi_eval", version = "0.20.2" }
+tedi_hooks = { path = "tedi_hooks", version = "0.20.2" }
+tedi_md = { path = "tedi_md", version = "0.20.2" }
+tedi_script = { path = "tedi_script", version = "0.20.2" }
+tedi_task_operations = { path = "tedi_task_operations", version = "0.20.2" }
+tedi_task_primitives = { path = "tedi_task_primitives", version = "0.20.2" }
+tedi_utils = { path = "tedi_utils", version = "0.20.2", default-features = false }
+tedi_web = { path = "tedi_web", version = "0.20.2" }
 
 allocative = "0.3.6"
 anyhow = "1"

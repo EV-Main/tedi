@@ -8459,7 +8459,7 @@ checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
 name = "tedi"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "clap",
  "clap_complete",
@@ -8485,7 +8485,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_adapters"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -8510,7 +8510,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "arrayvec",
  "copy_arrayvec",
@@ -8535,7 +8535,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_eval"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "ask_llm",
  "base64 0.23.1",
@@ -8554,7 +8554,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_hooks"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "cbindgen",
  "jiff 1.1.1",
@@ -8569,7 +8569,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_md"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "derive_more 2.1.1",
  "insta",
@@ -8579,7 +8579,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_script"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "allocative",
  "anyhow",
@@ -8591,7 +8591,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_task_operations"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -8629,7 +8629,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_task_primitives"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "async-trait",
  "clap",
@@ -8657,7 +8657,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_utils"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "memchr",
  "nucleo-matcher",
@@ -8668,7 +8668,7 @@ dependencies = [
 
 [[package]]
 name = "tedi_web"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "color-eyre",
  "dioxus",
