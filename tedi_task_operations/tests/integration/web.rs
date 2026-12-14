@@ -144,7 +144,7 @@ pub(crate) fn confirm_tool(port: u16, login: &str, page: &str) {
 	let loopback = back.strip_prefix("http://").unwrap();
 	let (addr, path) = loopback.split_at(loopback.find('/').unwrap());
 	let mut tool = TcpStream::connect(addr).unwrap();
-	write!(tool, "GET {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n").unwrap();
+	tool.write_all(format!("GET {path} HTTP/1.0\r\nHost: {addr}\r\n\r\n").as_bytes()).unwrap(); // in one write: the loopback answers and closes on the request line
 	let mut said = String::new();
 	tool.read_to_string(&mut said).unwrap();
 	assert!(said.starts_with("HTTP/1.1 200"), "{said}");
