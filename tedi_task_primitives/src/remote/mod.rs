@@ -29,10 +29,6 @@ use crate::{
 mod milestone;
 pub use milestone::load_remote_milestone;
 
-/// Repos GitHub answered for under another name, by the name asked: noticed wherever a read shows it, taken by whoever
-/// moves the store after them.
-static RENAMED: Mutex<BTreeMap<RepoInfo, RepoInfo>> = Mutex::new(BTreeMap::new());
-
 /// GitHub answered for `asked` as `now`.
 pub fn renamed(asked: RepoInfo, now: RepoInfo) {
 	assert_ne!(asked, now, "a repo is renamed to another name");
@@ -219,6 +215,10 @@ pub enum RemoteSinkError {
 		source: crate::github::GithubError,
 	},
 }
+
+/// Repos GitHub answered for under another name, by the name asked: noticed wherever a read shows it, taken by whoever
+/// moves the store after them.
+static RENAMED: Mutex<BTreeMap<RepoInfo, RepoInfo>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug, miette::Diagnostic, thiserror::Error)]
 #[error("{repo}#{number} is gone from GitHub")]

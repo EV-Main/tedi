@@ -46,7 +46,7 @@ async fn follow(from: RepoInfo, to: RepoInfo) -> Result<()> {
 		}
 		match index.index()[0] {
 			IssueSelector::GitId(n) => tops.insert(n),
-			_ => bail!("{from} is {to} on GitHub by now, and {} is not on GitHub yet: sync it, and the store follows", index),
+			_ => bail!("{from} is {to} on GitHub by now, and {index} is not on GitHub yet: sync it, and the store follows"),
 		};
 	}
 
