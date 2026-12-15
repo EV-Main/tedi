@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
+use tedi_core::Moved;
 
 use crate::{
 	CommentIdentity, Events, Issue, IssueIdentity, IssueIndex, IssueLink, IssueSelector, LazyIssue, MilestoneLink, RepoInfo, VirtualIssue, clockify_tracking,
@@ -28,14 +29,8 @@ pub enum Editing {
 
 /// Move each issue, subtree included, to its target repo; then repoint every store except those
 /// of `editing`, which are the caller's to relink. Returns where each moved issue went.
-pub async fn move_issues(moves: &[(IssueLink, RepoInfo)], editing: &[Editing], mode: SyncMode) -> Result<HashMap<IssueLink, IssueLink>> {
+pub async fn move_issues(moves: &[(IssueLink, RepoInfo)], editing: &[Editing], mode: SyncMode) -> Result<Moved> {
 	assert_ne!(mode, SyncMode::Offline, "moves are rejected offline before reaching here");
-	let urgent_open = editing.contains(&Editing::Urgent);
-	let _urgent = match urgent_open {
-		false => Some(lock_sprint(URGENT_KEY).wrap_err("a move repoints links in urgent")?),
-		true => None,
-	};
-
 	let mut moved: HashMap<IssueLink, IssueLink> = HashMap::new();
 	for (link, target) in moves {
 		let from = moved.get(link).unwrap_or(link).clone(); // carried along by an ancestor moved earlier in this save
@@ -47,14 +42,24 @@ pub async fn move_issues(moves: &[(IssueLink, RepoInfo)], editing: &[Editing], m
 		}
 		moved.extend(step);
 	}
+	let moved = Moved::Issues(moved);
+	repoint(&moved, editing, mode).await?;
+	Ok(moved)
+}
 
+/// Every store but those of `editing` pointed where `moved` says.
+pub(crate) async fn repoint(moved: &Moved, editing: &[Editing], mode: SyncMode) -> Result<()> {
+	let urgent_open = editing.contains(&Editing::Urgent);
+	let _urgent = match urgent_open {
+		false => Some(lock_sprint(URGENT_KEY).wrap_err("a move repoints links in urgent")?),
+		true => None,
+	};
 	if !urgent_open {
 		let path = urgent_path();
 		match std::fs::read_to_string(&path) {
 			Ok(content) => {
 				let mut view = crate::TaskView::parse(&content);
-				if view.issue_links().iter().any(|l| moved.contains_key(l)) {
-					view.relink(&moved);
+				if view.relink(moved) {
 					std::fs::write(&path, view.serialize())?;
 				}
 			}
@@ -62,13 +67,12 @@ pub async fn move_issues(moves: &[(IssueLink, RepoInfo)], editing: &[Editing], m
 			Err(e) => return Err(e.into()),
 		}
 	}
-	relink_milestones(&moved, editing, mode).await?;
-	relink_picked(&moved, editing).await?;
-	Selected::relink(&moved)?;
-	relink_tracked(&moved)?;
-	relink_last_modified(&moved)?;
-	relink_blockers(&moved, mode).await?;
-	Ok(moved)
+	relink_milestones(moved, editing, mode).await?;
+	relink_picked(moved, editing).await?;
+	Selected::relink(moved)?;
+	relink_tracked(moved)?;
+	relink_last_modified(moved)?;
+	relink_blockers(moved, mode).await
 }
 
 async fn move_issue(link: &IssueLink, target: RepoInfo) -> Result<HashMap<IssueLink, IssueLink>> {
@@ -117,7 +121,7 @@ async fn move_issue(link: &IssueLink, target: RepoInfo) -> Result<HashMap<IssueL
 	let pulled = Issue::load(RemoteSource::build(moved[link].clone(), Some(&[]))).await?;
 	let was: HashMap<IssueLink, &Issue> = nodes(&old).into_iter().map(|n| (moved[linked(n)].clone(), n)).collect();
 	let mut placed = pulled.clone();
-	settle(&mut placed, &was, &moved, &target_labels, source);
+	settle(&mut placed, &was, &Moved::Issues(moved.clone()), &target_labels, source);
 	let store = crate::local::lock_store().await?;
 	<Issue as Sink<Remote>>::sink(&mut placed, Some(&pulled)).await?;
 	<Issue as Sink<LocalFs>>::sink(&mut placed, Some(&old)).await?;
@@ -237,7 +241,7 @@ async fn recreate(old: &Issue, target: RepoInfo, target_labels: &[String]) -> Re
 
 /// What the moved tree must hold beyond what the move carried: each node's own state, its labels
 /// the target knows, and blockers that no longer read relative to the repo they were written in.
-fn settle(placed: &mut Issue, was: &HashMap<IssueLink, &Issue>, moved: &HashMap<IssueLink, IssueLink>, target_labels: &[String], source: RepoInfo) {
+fn settle(placed: &mut Issue, was: &HashMap<IssueLink, &Issue>, moved: &Moved, target_labels: &[String], source: RepoInfo) {
 	let old = was[linked(placed)];
 	placed.contents.state = old.contents.state.clone();
 	placed.contents.labels = old.contents.labels.iter().filter(|l| target_labels.contains(l)).cloned().collect();
@@ -258,15 +262,14 @@ fn linked(issue: &Issue) -> &IssueLink {
 	issue.identity.link().expect("checked linked before moving")
 }
 
-/// Open milestones hosting a moved issue. Archived ones are frozen history.
-async fn relink_milestones(moved: &HashMap<IssueLink, IssueLink>, editing: &[Editing], mode: SyncMode) -> Result<()> {
+/// Open milestones naming what moved. Archived ones are frozen history.
+async fn relink_milestones(moved: &Moved, editing: &[Editing], mode: SyncMode) -> Result<()> {
 	for milestone in Local::stored_milestones()? {
 		let link = milestone.link();
-		if milestone.is_closed() || editing.contains(&Editing::Milestone(link.clone())) || !milestone.body.0.issue_links().iter().any(|l| moved.contains_key(l)) {
+		let mut body = milestone.body.clone();
+		if milestone.is_closed() || editing.contains(&Editing::Milestone(link.clone())) || !body.0.relink(moved) {
 			continue;
 		}
-		let mut body = milestone.body.clone();
-		body.0.relink(moved);
 		let write = BodyWrite {
 			rendered: milestone.body.clone(),
 			body,
@@ -277,7 +280,7 @@ async fn relink_milestones(moved: &HashMap<IssueLink, IssueLink>, editing: &[Edi
 }
 
 /// Every `selected.md` naming a moved issue, and the answer beside it: where it sits went along.
-async fn relink_picked(moved: &HashMap<IssueLink, IssueLink>, editing: &[Editing]) -> Result<()> {
+async fn relink_picked(moved: &Moved, editing: &[Editing]) -> Result<()> {
 	for repo in Local::picked_repos()? {
 		let Some(picked) = Local::load_picked(repo)?.filter(|_| !editing.contains(&Editing::Picked(repo))) else {
 			continue;
@@ -291,7 +294,7 @@ async fn relink_picked(moved: &HashMap<IssueLink, IssueLink>, editing: &[Editing
 }
 
 /// Blockers of other issues pointing at a moved one.
-async fn relink_blockers(moved: &HashMap<IssueLink, IssueLink>, mode: SyncMode) -> Result<()> {
+async fn relink_blockers(moved: &Moved, mode: SyncMode) -> Result<()> {
 	for (path, candidate) in Local::issue_candidates()? {
 		let index = Local::extract_index_from_path(&path)?;
 		let mut blockers = VirtualIssue::parse(&candidate.body, path.clone())?.contents.blockers;
@@ -303,24 +306,26 @@ async fn relink_blockers(moved: &HashMap<IssueLink, IssueLink>, mode: SyncMode) 
 			continue;
 		}
 		let issue = Issue::load(crate::conflict_resolve::build_resolving_from_path(&path).await?).await?;
-		modify_and_sync_issue(issue, mode, Modifier::Relink { moved: moved.clone() }, SyncOptions::default()).await?;
+		modify_and_sync_issue(issue, mode, Modifier::Relink(moved.clone()), SyncOptions::default()).await?;
 	}
 	Ok(())
 }
 
 /// The Clockify timer follows its issue rather than restarting on it.
-fn relink_tracked(moved: &HashMap<IssueLink, IssueLink>) -> Result<()> {
+fn relink_tracked(moved: &Moved) -> Result<()> {
 	let key = |l: &IssueLink| format!("{}#{}", l.project(), l.number());
 	if let Some(tracked) = clockify_tracking::tracked_issue()
-		&& let Some((_, to)) = moved.iter().find(|(from, _)| key(from) == tracked)
+		&& let Some((repo, n)) = tracked.rsplit_once('#')
+		&& let Some((owner, name)) = repo.split_once('/')
+		&& let Some(to) = moved.issue(&IssueLink::in_project(RepoInfo::new(owner, name), n.parse().expect("tracked as `owner/repo#number`")))
 	{
-		clockify_tracking::set_tracked_issue(Some(&key(to)))?;
+		clockify_tracking::set_tracked_issue(Some(&key(&to)))?;
 	}
 	Ok(())
 }
 
 /// `open --last` follows the issue it points at.
-fn relink_last_modified(moved: &HashMap<IssueLink, IssueLink>) -> Result<()> {
+fn relink_last_modified(moved: &Moved) -> Result<()> {
 	let path = crate::paths::cache_file("last_modified_issue");
 	let stored = match std::fs::read_to_string(&path) {
 		Ok(s) => s,
@@ -333,11 +338,11 @@ fn relink_last_modified(moved: &HashMap<IssueLink, IssueLink>) -> Result<()> {
 		return Ok(());
 	}
 	let link = |s: &IssueSelector| match s {
-		IssueSelector::GitId(n) => moved.get(&IssueLink::in_project(repo, *n)),
+		IssueSelector::GitId(n) => moved.issue(&IssueLink::in_project(repo, *n)),
 		IssueSelector::Title(_) | IssueSelector::Exact(_) => None,
 	};
 	let Some(at) = index.index().iter().position(|s| link(s).is_some()) else { return Ok(()) };
-	let renamed: Option<Vec<&IssueLink>> = index.index()[at..].iter().map(link).collect();
+	let renamed: Option<Vec<IssueLink>> = index.index()[at..].iter().map(link).collect();
 	match renamed {
 		Some(renamed) => std::fs::write(
 			&path,

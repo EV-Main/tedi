@@ -15,6 +15,7 @@ pub use tedi_task_primitives::*;
 pub mod board;
 pub mod clockify_tracking;
 pub mod conflict_resolve;
+pub mod follow;
 pub mod mv;
 pub mod open_interactions;
 pub mod picked;

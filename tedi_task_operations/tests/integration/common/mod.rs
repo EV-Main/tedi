@@ -324,7 +324,7 @@ impl TestContext {
 		self.rebuild_mock_state();
 	}
 
-	/// Github redirects `old`'s repos to `new`, as it does a renamed owner's.
+	/// Github redirects `old` to `new`, as it does a renamed owner (`owner`) or repo (`owner/repo`).
 	pub fn remote_renamed(&self, old: &str, new: &str) {
 		with_state(self, |s| s.remote_renames.push((old.to_string(), new.to_string())));
 		self.rebuild_mock_state();
@@ -1337,10 +1337,9 @@ fn pseudo_random_offset(seed: Seed, index: i64) -> i64 {
 }
 
 thread_local! {
-	static GIT_STATE: RefCell<std::collections::HashMap<usize, GitState>> = RefCell::new(std::collections::HashMap::new());
+	static GIT_STATE: RefCell<std::collections::HashMap<PathBuf, GitState>> = RefCell::new(std::collections::HashMap::new());
 }
 
-/// The next context built at its address starts afresh.
 impl Drop for TestContext {
 	fn drop(&mut self) {
 		let id = get_ctx_id(self);
@@ -1348,8 +1347,9 @@ impl Drop for TestContext {
 	}
 }
 
-fn get_ctx_id(ctx: &TestContext) -> usize {
-	ctx as *const TestContext as usize
+/// Its fixture dir: unlike its address, it holds when the context is moved.
+fn get_ctx_id(ctx: &TestContext) -> PathBuf {
+	ctx.xdg.inner.root.clone()
 }
 
 fn with_state<F, R>(ctx: &TestContext, f: F) -> R

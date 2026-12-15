@@ -13,7 +13,7 @@ use color_eyre::eyre::{Result, bail, eyre};
 
 const REPO_HEAD: &str = r#"
 fragment Head on Repository {
-	name
+	nameWithOwner
 	labels(first: 100) { totalCount nodes { name color } }
 	assignableUsers(first: 100) { totalCount nodes { login } }
 	milestones(first: 100, states: OPEN) { totalCount nodes { number } }
@@ -161,7 +161,11 @@ pub trait GithubClient: Send + Sync {
 	/// The repos of a person's or an org's account, those only they can see included, archived ones aside.
 	async fn list_owner_repos(&self, owner: &str) -> Result<Vec<RepoHead>, GithubError>;
 
+	/// Under the name GitHub holds it by now, whatever it was asked by.
 	async fn repo_head(&self, repo: RepoInfo) -> Result<RepoHead, GithubError>;
+
+	/// The name GitHub holds `repo` by now, whatever it was asked by: a renamed or transferred one redirects. `None`: it shows none.
+	async fn name_by_now(&self, repo: RepoInfo) -> Result<Option<RepoInfo>, GithubError>;
 
 	/// The page from `after` of every issue updated at or after `since`, open and closed, least recently updated first.
 	async fn list_repo_issues(&self, repo: RepoInfo, since: Option<jiff::Timestamp>, after: Option<&str>) -> Result<IssuePage, GithubError>;
@@ -505,8 +509,9 @@ impl RealGithubClient {
 	}
 
 	/// What `read` cut at its page is read whole.
-	async fn head(&self, owner: &str, read: GqlRepo) -> Result<RepoHead, GithubError> {
-		let repo = RepoInfo::new(owner, &read.name);
+	async fn head(&self, read: GqlRepo) -> Result<RepoHead, GithubError> {
+		let (owner, name) = read.name_with_owner.split_once('/').expect("GitHub names a repo `owner/name`");
+		let repo = RepoInfo::new(owner, name);
 		Ok(RepoHead {
 			repo,
 			labels: match read.labels.is_whole() {
@@ -1074,7 +1079,7 @@ impl GithubClient for RealGithubClient {
 			}
 			let page: Repos = serde_json::from_value(listed["repositories"].clone()).map_err(|e| GithubError::new_graphql(format!("{context}: {e}")))?;
 			for repo in page.nodes {
-				repos.push(self.head(owner, repo).await?);
+				repos.push(self.head(repo).await?);
 			}
 			match page.page_info.has_next_page {
 				true => after = page.page_info.end_cursor,
@@ -1093,7 +1098,26 @@ impl GithubClient for RealGithubClient {
 			.map_err(|e| not_found_as_404(e, &context))?;
 		let head: GqlRepo = serde_json::from_value(response.pointer_mut("/data/repository").map(serde_json::Value::take).unwrap_or_default())
 			.map_err(|e| GithubError::new_graphql(format!("{context}: {e} in {response}")))?;
-		self.head(owner, head).await
+		self.head(head).await
+	}
+
+	async fn name_by_now(&self, repo: RepoInfo) -> Result<Option<RepoInfo>, GithubError> {
+		let owner = repo.owner().expect("github repo");
+		let context = format!("look {repo} up");
+		let query = "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { nameWithOwner } }";
+		let response = match self
+			.graphql(owner, query, serde_json::json!({ "owner": owner, "repo": repo.repo() }), &context)
+			.await
+			.map_err(|e| not_found_as_404(e, &context))
+		{
+			Ok(response) => response,
+			Err(GithubError::Api { status, .. }) if status == reqwest::StatusCode::NOT_FOUND => return Ok(None),
+			Err(e) => return Err(e),
+		};
+		Ok(response.pointer("/data/repository/nameWithOwner").and_then(serde_json::Value::as_str).map(|now| {
+			let (owner, name) = now.split_once('/').expect("GitHub names a repo `owner/name`");
+			RepoInfo::new(owner, name)
+		}))
 	}
 
 	async fn list_repo_issues(&self, repo: RepoInfo, since: Option<jiff::Timestamp>, after: Option<&str>) -> Result<IssuePage, GithubError> {
@@ -1419,7 +1443,7 @@ struct GqlSubIssue {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GqlRepo {
-	name: String,
+	name_with_owner: String,
 	labels: Connection<Label>,
 	assignable_users: Connection<GithubUser>,
 	milestones: Connection<GqlNumber>,
@@ -1864,6 +1888,10 @@ impl GithubClient for RetryingGithubClient {
 
 	async fn repo_head(&self, repo: RepoInfo) -> Result<RepoHead, GithubError> {
 		retrying!(self.inner.repo_head(repo))
+	}
+
+	async fn name_by_now(&self, repo: RepoInfo) -> Result<Option<RepoInfo>, GithubError> {
+		retrying!(self.inner.name_by_now(repo))
 	}
 
 	async fn list_repo_issues(&self, repo: RepoInfo, since: Option<jiff::Timestamp>, after: Option<&str>) -> Result<IssuePage, GithubError> {

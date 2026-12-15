@@ -4,12 +4,10 @@
 //!
 //! r[local.sink-only-mutation]
 
-use std::collections::HashMap;
-
 use color_eyre::eyre::{Result, WrapErr, eyre};
 use serde::{Deserialize, Serialize};
 use tedi_core::{
-	IssueLink, NodeLink, TaskView,
+	IssueLink, Moved, NodeLink, TaskView,
 	workflow::{State, Workflow},
 };
 
@@ -38,12 +36,12 @@ impl Picked {
 		Ok(out)
 	}
 
-	/// Point every issue held in `moved` at its new place.
-	pub fn relink(&mut self, moved: &HashMap<IssueLink, IssueLink>) {
+	/// Point every issue `moved` names at its new place.
+	pub fn relink(&mut self, moved: &Moved) {
 		self.doc.relink(moved);
 		for (link, _) in &mut self.answer.placed {
-			if let Some(new) = moved.get(link) {
-				*link = new.clone();
+			if let Some(new) = moved.issue(link) {
+				*link = new;
 			}
 		}
 	}

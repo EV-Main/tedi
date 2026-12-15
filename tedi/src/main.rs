@@ -214,6 +214,7 @@ async fn run() {
 			(true, None) => Err(color_eyre::eyre::eyre!("name what to pull, or list it under `watch` in the config")),
 		},
 	});
+	exit_on_error(tedi_task_operations::follow::renames(mode).await);
 }
 
 fn browse(url: &str) {

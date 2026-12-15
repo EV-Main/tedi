@@ -4,6 +4,7 @@
 //! and milestones. The index/selector machinery that walks these lives in `locate`.
 
 use std::{
+	collections::HashMap,
 	fmt,
 	path::{Path, PathBuf},
 };
@@ -254,6 +255,39 @@ impl<'de> serde::Deserialize<'de> for MilestoneLink {
 	fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
 		let url = <String as serde::Deserialize>::deserialize(d)?;
 		Self::parse(&url).ok_or_else(|| serde::de::Error::custom(format!("{url} is not a milestone")))
+	}
+}
+
+/// Where links point once something moved: issues sent elsewhere one by one (`!mv`), or a repo GitHub names otherwise
+/// by now, whatever of it is linked, stored or not.
+#[allow(clippy::large_enum_variant)] // built once per move, passed by reference
+#[derive(Clone, Debug)]
+pub enum Moved {
+	Issues(HashMap<IssueLink, IssueLink>),
+	Repo { from: RepoInfo, to: RepoInfo },
+}
+impl Moved {
+	/// `None`: it stays where it is.
+	pub fn issue(&self, link: &IssueLink) -> Option<IssueLink> {
+		match self {
+			Self::Issues(moved) => moved.get(link).cloned(),
+			Self::Repo { from, to } => (link.project() == *from).then(|| IssueLink::in_project(*to, link.number())),
+		}
+	}
+
+	/// `None`: it stays where it is; `!mv` moves no milestone.
+	pub fn milestone(&self, link: &MilestoneLink) -> Option<MilestoneLink> {
+		match self {
+			Self::Issues(_) => None,
+			Self::Repo { from, to } => (link.repo_info() == *from).then(|| MilestoneLink::in_project(*to, link.number())),
+		}
+	}
+
+	pub fn node(&self, link: &NodeLink) -> Option<NodeLink> {
+		match link {
+			NodeLink::Issue(l) => self.issue(l).map(NodeLink::Issue),
+			NodeLink::Milestone(l) => self.milestone(l).map(NodeLink::Milestone),
+		}
 	}
 }
 

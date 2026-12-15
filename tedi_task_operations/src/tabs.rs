@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use color_eyre::eyre::{Report, Result, bail};
 use jiff::{SignedDuration, Timestamp};
-use tedi_core::Sprint;
+use tedi_core::{Moved, Sprint};
 
 use crate::{
-	IssueLink, MilestoneBody, MilestoneLink, RepoInfo, TaskView,
+	MilestoneBody, MilestoneLink, RepoInfo, TaskView,
 	conflict_resolve::check_for_existing_milestone_conflict,
 	local::{FsReader, Local},
 	mv::{Editing, move_issues},
@@ -200,7 +200,7 @@ async fn open(buffers: &[(String, &str)]) -> Result<Vec<String>> {
 struct Folded {
 	/// Per buffer.
 	docs: Vec<TaskView>,
-	moved: HashMap<IssueLink, IssueLink>,
+	moved: Moved,
 }
 
 /// The issue blocks of all `raws` landed and their `!mv`s made; `editing`: what the buffers are stored as.
@@ -216,7 +216,7 @@ async fn fold_back(raws: &[String], editing: &[Editing], mode: SyncMode) -> Resu
 	}
 	sync_embedded_issue_changes(&texts, mode).await?;
 	let moved = match moves.is_empty() {
-		true => HashMap::new(),
+		true => Moved::Issues(HashMap::new()),
 		false => move_issues(&moves, editing, mode).await?,
 	};
 	let mut docs: Vec<TaskView> = texts.iter().map(|t| TaskView::parse(t)).collect();
@@ -252,7 +252,7 @@ impl Tab<'_> {
 		}
 	}
 
-	async fn land(self, raw: &str, doc: TaskView, moved: &HashMap<IssueLink, IssueLink>, mode: SyncMode) -> Result<()> {
+	async fn land(self, raw: &str, doc: TaskView, moved: &Moved, mode: SyncMode) -> Result<()> {
 		match self {
 			Tab::Milestone(tab) => tab.land(raw, doc, moved, mode).await,
 			Tab::Picked(tab, picking) => tab.land(picking, raw, doc, moved, mode).await,
@@ -298,7 +298,7 @@ impl MilestoneTab {
 		})
 	}
 
-	async fn land(self, raw: &str, mut doc: TaskView, moved: &HashMap<IssueLink, IssueLink>, mode: SyncMode) -> Result<()> {
+	async fn land(self, raw: &str, mut doc: TaskView, moved: &Moved, mode: SyncMode) -> Result<()> {
 		// Against what was expanded, not stored: expansion itself is not a user edit, nor is what collapsing it back reformats.
 		let body = match raw == self.expanded.text {
 			true => {

@@ -1202,6 +1202,9 @@ async fn puller(mut announced: mpsc::UnboundedReceiver<Pull>) -> Result<()> {
 				tracing::warn!("{pull:?}: {e:#}");
 			}
 		}
+		if let Err(e) = tedi_task_operations::follow::renames(settings().mode).await {
+			tracing::warn!("following renamed repos: {e:#}"); // the next pull notices them again
+		}
 		changed().await;
 	}
 }

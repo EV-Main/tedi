@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use color_eyre::eyre::{Result, WrapErr as _, bail};
 use tedi_adapters::home::{Home, HomeError};
-use tedi_core::{NodeLink, Sprint, board::Answer, conflict::Edited, workflow::State};
+use tedi_core::{Moved, NodeLink, Sprint, board::Answer, conflict::Edited, workflow::State};
 
 use crate::{
 	IssueLink, MilestoneLink, RepoInfo, TaskView,
@@ -225,11 +225,11 @@ impl PickedTab {
 		self.opened.repo
 	}
 
-	pub(crate) async fn land(self, picking: &Picking, raw: &str, mut doc: TaskView, moved: &HashMap<IssueLink, IssueLink>, mode: SyncMode) -> Result<()> {
+	pub(crate) async fn land(self, picking: &Picking, raw: &str, mut doc: TaskView, moved: &Moved, mode: SyncMode) -> Result<()> {
 		let mut picked = self.opened.clone();
 		let untouched = raw == self.expanded.text && (mode == SyncMode::Offline || doc.homeless_tasks().is_empty());
 		match untouched {
-			true => picked.doc.relink(moved),
+			true => _ = picked.doc.relink(moved),
 			false => {
 				let milestones = doc.milestone_links();
 				if !milestones.is_empty() {
@@ -244,7 +244,7 @@ impl PickedTab {
 				picked.doc = doc;
 			}
 		}
-		picked.answer.placed.retain(|(link, _)| !moved.contains_key(link)); // placed again, at its new link
+		picked.answer.placed.retain(|(link, _)| moved.issue(link).is_none()); // placed again, at its new link
 		let musts = musts(picked.repo)?;
 		let sent = moves(&picked, &musts)?; // what can't be read as moves is not saved
 		let (listed, started) = (picked.doc.issue_links(), picked.links(true)?);

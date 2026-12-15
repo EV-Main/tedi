@@ -20,6 +20,7 @@ mod login;
 mod pull;
 mod pull_requests;
 mod related;
+mod renamed;
 mod reset_conflict;
 mod search;
 mod selected;

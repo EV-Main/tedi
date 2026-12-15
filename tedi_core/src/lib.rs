@@ -53,4 +53,4 @@ pub use milestone::{Milestone, MilestoneBody, MilestoneIdentity, MilestoneTimest
 pub use sprint::{Sprint, SprintError};
 pub use taskview::{Expansion, HomelessTask, MoveError, TaskItemId, TaskView, embedded_issues, take_moves};
 pub use tedi_md::{Events, Header, OwnedCodeBlockKind, OwnedEvent, OwnedTag, OwnedTagEnd};
-pub use uri::{IssueLink, IssueRef, MilestoneLink, MilestoneRef, NodeLink, RepoInfo};
+pub use uri::{IssueLink, IssueRef, MilestoneLink, MilestoneRef, Moved, NodeLink, RepoInfo};

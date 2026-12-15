@@ -245,17 +245,22 @@ pub(crate) async fn fetch_and_store_missing(links: &[IssueLink]) -> Vec<IssueLin
 		if matches!(link, IssueLink::Virtual(_)) {
 			bail!("virtual issue file is missing");
 		}
-		if crate::github::client::get()?.fetch_issue(link.project(), link.number()).await?.pull_request.is_some() {
+		let held = crate::github::client::get()?.fetch_issue(link.project(), link.number()).await?;
+		if held.pull_request.is_some() {
 			return Ok(None); // a blocker may name a pull request; there's no issue to store
 		}
-		let lineage = RemoteSource::build((*link).clone(), None)
+		let now = IssueLink::parse(&held.html_url).ok_or_else(|| eyre!("GitHub links {link} as {}, which is no issue", held.html_url))?; // stored where GitHub holds it
+		if now.number() == link.number() && now.project() != link.project() {
+			crate::remote::renamed(link.project(), now.project());
+		}
+		let lineage = RemoteSource::build(now.clone(), None)
 			.resolve_parent_index()
 			.await?
 			.expect("a remote source always resolves its parent index");
 		Ok(Some(match lineage.index().first() {
-			Some(IssueSelector::GitId(root)) => IssueLink::in_project(link.project(), *root),
+			Some(IssueSelector::GitId(root)) => IssueLink::in_project(now.project(), *root),
 			Some(other) => unreachable!("lineage read from GitHub is numbered, got {other:?}"),
-			None => (*link).clone(),
+			None => now,
 		}))
 	}))
 	.await;
@@ -832,6 +837,7 @@ mod types {
 	}
 
 	/// A modifier that can be applied to an issue file.
+	#[allow(clippy::large_enum_variant)] // one per sync, never held
 	#[derive(Debug)]
 	pub enum Modifier {
 		Editor {
@@ -860,10 +866,8 @@ mod types {
 			edits: Vec<FieldEdit>,
 		},
 		Comment(CommentEdit),
-		/// Repoint blocker refs at issues that moved repo (`!mv`).
-		Relink {
-			moved: std::collections::HashMap<IssueLink, IssueLink>,
-		},
+		/// Repoint blocker refs at what moved.
+		Relink(tedi_core::Moved),
 		/// Mock modifier that does nothing but reports file as modified. For testing.
 		MockGhostEdit,
 	}
@@ -1035,7 +1039,7 @@ mod types {
 						file_modified: *issue != old_issue,
 					}
 				}
-				Modifier::Relink { moved } => ModifyResult {
+				Modifier::Relink(moved) => ModifyResult {
 					output: None,
 					file_modified: issue.contents.blockers.relink(issue.repo_info(), moved, issue.repo_info()),
 				},

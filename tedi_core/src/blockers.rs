@@ -265,17 +265,17 @@ impl Blockers {
 
 	/// Point refs (resolved against `home`) to an issue in `moved` at its new place, spelled relative to
 	/// `to` — where these blockers live from now on.
-	pub fn relink(&mut self, home: RepoInfo, moved: &std::collections::HashMap<IssueLink, IssueLink>, to: RepoInfo) -> bool {
-		fn walk(items: &mut [BlockerItem], home: RepoInfo, moved: &std::collections::HashMap<IssueLink, IssueLink>, to: RepoInfo) -> bool {
+	pub fn relink(&mut self, home: RepoInfo, moved: &crate::Moved, to: RepoInfo) -> bool {
+		fn walk(items: &mut [BlockerItem], home: RepoInfo, moved: &crate::Moved, to: RepoInfo) -> bool {
 			let mut changed = false;
 			for item in items {
 				if let Some(mut r) = item.issue_ref() {
 					let relative = matches!(r, IssueRef::Shorthand { owner: None, .. });
 					r.resolve_with_context(None, Some(home));
 					if let Some(link) = r.to_issue_link() {
-						let target = match moved.get(&link) {
+						let target = match moved.issue(&link) {
 							Some(new) => Some(new),
-							None if relative && to != home => Some(&link),
+							None if relative && to != home => Some(link),
 							None => None,
 						};
 						if let Some(target) = target {

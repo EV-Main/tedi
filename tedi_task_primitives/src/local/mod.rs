@@ -1077,6 +1077,7 @@ pub use local_path::{LocalPath, LocalPathError, LocalPathErrorKind, LocalPathRes
 mod fs_sink;
 mod milestone;
 mod picked;
+mod renamed;
 mod states;
 //==============================================================================
 // Error Types
@@ -1092,6 +1093,7 @@ pub use consensus::Consensus;
 pub use fs_sink::{LocalFs, LocalFsSinkError};
 pub use milestone::{MilestoneMeta, MilestoneProjectMeta};
 pub use picked::{Picked, Placements};
+pub use renamed::Renamed;
 use serde::{Deserialize, Serialize};
 pub use states::States;
 use tedi_utils::search::Candidate;

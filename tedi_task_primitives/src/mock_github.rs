@@ -114,7 +114,8 @@ impl MockGithubClient {
 
 	/// Its newest issue is as new as may be while one with no timestamp is among them: that one always counts as updated.
 	fn head(&self, repo: RepoInfo) -> RepoHead {
-		let key = RepoKey::from(repo);
+		let key = self.by_now(repo);
+		let repo = RepoInfo::new(&key.owner, &key.repo);
 		let issues = self.issues.lock().unwrap();
 		let issues = || issues.get(&key).into_iter().flat_map(|m| m.values());
 		let assignable: BTreeSet<String> = issues().flat_map(|i| i.assignees.iter().chain([&i.owner_login]).cloned()).collect();
@@ -624,8 +625,13 @@ impl MockGithubClient {
 	}
 
 	fn by_now(&self, repo: RepoInfo) -> RepoKey {
+		let renames = self.renames.lock().unwrap();
+		if let Some(new) = renames.get(&repo.to_string()) {
+			let (owner, name) = new.split_once('/').expect("a repo is renamed to `owner/repo`");
+			return RepoKey::new(owner, name);
+		}
 		let owner = repo.owner().expect("github repo");
-		RepoKey::new(self.renames.lock().unwrap().get(owner).map_or(owner, String::as_str), repo.repo())
+		RepoKey::new(renames.get(owner).map_or(owner, String::as_str), repo.repo())
 	}
 
 	fn log_call(&self, call: &str) {
@@ -649,7 +655,7 @@ impl MockGithubClient {
 	fn with_issue_mut<F, R>(&self, repo: RepoInfo, issue_number: u64, f: F) -> Result<R, GithubError>
 	where
 		F: FnOnce(&mut MockIssueData) -> R, {
-		let key = RepoKey::new(repo.owner().expect("github repo"), repo.repo());
+		let key = self.by_now(repo);
 		let mut issues = self.issues.lock().unwrap();
 		let repo_issues = issues
 			.get_mut(&key)
@@ -664,7 +670,7 @@ impl MockGithubClient {
 	fn with_comment_mut<F, R>(&self, repo: RepoInfo, comment_id: u64, f: F) -> Result<R, GithubError>
 	where
 		F: FnOnce(&mut MockCommentData) -> R, {
-		let key = RepoKey::new(repo.owner().expect("github repo"), repo.repo());
+		let key = self.by_now(repo);
 		let mut comments = self.comments.lock().unwrap();
 		let repo_comments = comments
 			.get_mut(&key)
@@ -868,7 +874,7 @@ pub struct MockState {
 
 	pull_requests: Mutex<HashMap<RepoKey, BTreeMap<u64, tedi_core::PullRequest>>>,
 
-	/// Owners by their former names: GitHub redirects from them
+	/// Owners (`owner`) and repos (`owner/repo`) by their former names: GitHub redirects from them
 	renames: Mutex<HashMap<String, String>>,
 
 	/// Where a transferred issue went: GitHub redirects its old address there
@@ -1099,7 +1105,7 @@ impl GithubClient for MockGithubClient {
 
 		let (key, issue_number) = match self.transferred.lock().unwrap().get(&(RepoKey::new(owner, repo_name), issue_number)) {
 			Some(to) => to.clone(),
-			None => (RepoKey::new(owner, repo_name), issue_number),
+			None => (self.by_now(repo), issue_number),
 		};
 		let issues = self.issues.lock().unwrap();
 
@@ -1120,7 +1126,7 @@ impl GithubClient for MockGithubClient {
 		self.within_rate_limit()?;
 		let (key, number) = match self.transferred.lock().unwrap().get(&(RepoKey::new(owner, repo_name), issue_number)) {
 			Some(to) => to.clone(),
-			None => (RepoKey::new(owner, repo_name), issue_number),
+			None => (self.by_now(repo), issue_number),
 		};
 		self.full_issue(&key, number)
 	}
@@ -1183,7 +1189,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, issue_number, "create_comment");
 		self.log_call(&format!("create_comment({owner}, {repo_name}, {issue_number}, {body:?})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 		let comment_id = self.next_comment_id.fetch_add(1, Ordering::SeqCst);
 		let login = self.login_on(owner)?;
 
@@ -1215,7 +1221,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, comment_id, "delete_comment");
 		self.log_call(&format!("delete_comment({owner}, {repo_name}, {comment_id})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 		if let Some(repo_comments) = self.comments.lock().unwrap().get_mut(&key) {
 			repo_comments.remove(&comment_id);
 		}
@@ -1231,7 +1237,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, title, "create_issue");
 		self.log_call(&format!("create_issue({owner}, {repo_name}, {title}, {body:?})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 		let id = self.next_issue_id.fetch_add(1, Ordering::SeqCst);
 		let number = self.next_number(repo);
 
@@ -1275,7 +1281,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, parent_issue_number, child_issue_id, "add_sub_issue");
 		self.log_call(&format!("add_sub_issue({owner}, {repo_name}, parent={parent_issue_number}, child_id={child_issue_id})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 
 		// Find the issue number that matches the child_issue_id
 		let child_number = {
@@ -1302,7 +1308,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, parent_issue_number, child_issue_id, "remove_sub_issue");
 		self.log_call(&format!("remove_sub_issue({owner}, {repo_name}, parent={parent_issue_number}, child_id={child_issue_id})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 		let child_number = {
 			let issues = self.issues.lock().unwrap();
 			let repo_issues = issues.get(&key).ok_or_else(|| GithubError::new_other(format!("Repository not found: {owner}/{repo_name}")))?;
@@ -1336,7 +1342,7 @@ impl GithubClient for MockGithubClient {
 			RepoInfo::new(&blocker.0.owner, &blocker.0.repo),
 			blocker.1
 		));
-		let blocked = (RepoKey::from(repo), issue_number);
+		let blocked = (self.by_now(repo), issue_number);
 		let mut dependencies = self.dependencies.lock().unwrap();
 		if dependencies.iter().any(|d| d.blocked == blocked && d.blocker == blocker) {
 			return Err(GithubError::new_api(
@@ -1358,7 +1364,7 @@ impl GithubClient for MockGithubClient {
 			RepoInfo::new(&blocker.0.owner, &blocker.0.repo),
 			blocker.1
 		));
-		let blocked = (RepoKey::from(repo), issue_number);
+		let blocked = (self.by_now(repo), issue_number);
 		let mut dependencies = self.dependencies.lock().unwrap();
 		let before = dependencies.len();
 		dependencies.retain(|d| !(d.blocked == blocked && d.blocker == blocker));
@@ -1402,7 +1408,7 @@ impl GithubClient for MockGithubClient {
 		let repo_name = repo.repo();
 		tracing::info!(target: "mock_github", owner, repo_name, issue_number, ?milestone, "set_issue_milestone");
 		self.log_call(&format!("set_issue_milestone({owner}, {repo_name}, {issue_number}, {milestone:?})"));
-		if let Some(issue) = self.issues.lock().unwrap().get_mut(&RepoKey::new(owner, repo_name)).and_then(|m| m.get_mut(&issue_number)) {
+		if let Some(issue) = self.issues.lock().unwrap().get_mut(&self.by_now(repo)).and_then(|m| m.get_mut(&issue_number)) {
 			issue.milestone = milestone;
 		}
 		self.persist();
@@ -1416,7 +1422,7 @@ impl GithubClient for MockGithubClient {
 		tracing::info!(target: "mock_github", owner, repo_name, "repo_exists");
 		self.log_call(&format!("repo_exists({owner}, {repo_name})"));
 
-		let key = RepoKey::new(owner, repo_name);
+		let key = self.by_now(repo);
 		if let Some(token) = self.token(owner)?
 			&& !token.repos.contains(&repo.to_string())
 		{
@@ -1428,7 +1434,7 @@ impl GithubClient for MockGithubClient {
 	// Milestones are served from in-memory state seeded via the `milestones` array of {app}_MOCK_STATE.
 	async fn list_milestones(&self, repo: RepoInfo) -> Result<Vec<GithubMilestone>, GithubError> {
 		self.log_call("list_milestones");
-		let key = RepoKey::from(repo);
+		let key = self.by_now(repo);
 		let milestones = self.milestones.lock().unwrap();
 		Ok(milestones
 			.get(&key)
@@ -1470,7 +1476,7 @@ impl GithubClient for MockGithubClient {
 		if let Some(status) = self.fail_status {
 			return Err(GithubError::new_api(status, "mock injected failure".to_string(), "update milestone".to_string()));
 		}
-		if let Some(m) = self.milestones.lock().unwrap().get_mut(&RepoKey::from(repo)).and_then(|m| m.get_mut(&number)) {
+		if let Some(m) = self.milestones.lock().unwrap().get_mut(&self.by_now(repo)).and_then(|m| m.get_mut(&number)) {
 			m.description = Some(description.to_string());
 			if due_on.is_some() {
 				m.due_on = due_on;
@@ -1589,6 +1595,13 @@ impl GithubClient for MockGithubClient {
 		}
 	}
 
+	async fn name_by_now(&self, repo: RepoInfo) -> Result<Option<RepoInfo>, GithubError> {
+		self.log_call(&format!("name_by_now({repo})"));
+		let key = self.by_now(repo);
+		let held = self.issues.lock().unwrap().contains_key(&key) || self.labels.lock().unwrap().contains_key(&key);
+		Ok(held.then(|| RepoInfo::new(&key.owner, &key.repo)))
+	}
+
 	async fn list_owner_repos(&self, owner: &str) -> Result<Vec<RepoHead>, GithubError> {
 		self.log_call(&format!("list_owner_repos({owner})"));
 		let token = self.token(owner)?;
@@ -1613,7 +1626,7 @@ impl GithubClient for MockGithubClient {
 		const PAGE: usize = 2;
 		self.log_call(&format!("list_repo_issues({repo}, {since:?}, {after:?})"));
 		self.within_rate_limit()?;
-		let key = RepoKey::from(repo);
+		let key = self.by_now(repo);
 		let mut listed: Vec<(jiff::Timestamp, u64)> = self
 			.issues
 			.lock()
@@ -1642,14 +1655,7 @@ impl GithubClient for MockGithubClient {
 		const PAGE: usize = 2;
 		self.log_call(&format!("list_repo_prs({repo}, {after:?})"));
 		self.within_rate_limit()?;
-		let mut listed: Vec<tedi_core::PullRequest> = self
-			.pull_requests
-			.lock()
-			.unwrap()
-			.get(&RepoKey::from(repo))
-			.into_iter()
-			.flat_map(|m| m.values().cloned())
-			.collect();
+		let mut listed: Vec<tedi_core::PullRequest> = self.pull_requests.lock().unwrap().get(&self.by_now(repo)).into_iter().flat_map(|m| m.values().cloned()).collect();
 		listed.sort_by_key(|pr| (std::cmp::Reverse(pr.updated_at), pr.number));
 		let start: usize = after.map(|a| a.parse().expect("a cursor this mock handed out")).unwrap_or(0);
 		Ok(PrPage {

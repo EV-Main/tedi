@@ -42,12 +42,34 @@ pub async fn pull_repos(targets: &[String], workflows: &Workflows, now: Timestam
 	Ok(())
 }
 
-/// The repos `target` names: an org's (`owner`), or the one (`owner/repo`).
+/// The repos `target` names: an org's (`owner`), or the one (`owner/repo`). One GitHub names otherwise by now is noticed
+/// renamed: the one named, or one of the org's stored here that its listing lacks.
 pub async fn heads(target: &str) -> Result<Vec<RepoHead>, GithubError> {
 	let gh = crate::github::client::get()?;
 	match target.split_once('/') {
-		Some((owner, repo)) => Ok(vec![gh.repo_head(RepoInfo::new(owner, repo)).await?]),
-		None => gh.list_owner_repos(target).await,
+		Some((owner, repo)) => {
+			let asked = RepoInfo::new(owner, repo);
+			let head = gh.repo_head(asked).await?;
+			if head.repo != asked {
+				crate::remote::renamed(asked, head.repo);
+			}
+			Ok(vec![head])
+		}
+		None => {
+			let listed = gh.list_owner_repos(target).await?;
+			let stored = Local::pulled_repos().map_err(|e| GithubError::new_other(format!("reading what is stored of {target}: {e}")))?;
+			for (repo, _) in stored
+				.into_iter()
+				.filter(|(r, _)| r.owner() == Some(&*target.to_lowercase()) && !listed.iter().any(|h| h.repo == *r))
+			{
+				if let Some(now) = gh.name_by_now(repo).await?
+					&& now != repo
+				{
+					crate::remote::renamed(repo, now);
+				}
+			}
+			Ok(listed)
+		}
 	}
 }
 

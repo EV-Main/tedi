@@ -613,6 +613,26 @@ pub struct Issue {
 	pub children: HashMap<IssueSelector, Issue>,
 }
 impl Issue /*{{{1*/ {
+	/// This tree as GitHub names it once `from` is `to`: each node under the new name, as is every link GitHub holds of it.
+	pub fn follow(&mut self, from: RepoInfo, to: RepoInfo) {
+		assert_eq!(self.repo_info(), from, "a tree follows its own repo's rename");
+		let moved = crate::Moved::Repo { from, to };
+		let follow = |links: &mut Vec<IssueLink>| links.iter_mut().for_each(|l| *l = moved.issue(l).unwrap_or_else(|| l.clone()));
+		self.identity.parent_index = IssueIndex::with_index(to, self.identity.parent_index.index().to_vec());
+		if let Some(meta) = self.identity.mut_linked_issue_meta() {
+			meta.link = IssueLink::in_project(to, meta.link.number());
+			follow(&mut meta.blocked_by);
+			if let Some(blocking) = &mut meta.blocking {
+				follow(blocking);
+			}
+		}
+		follow(&mut self.contents.related);
+		self.contents.related.sort();
+		for child in self.children.values_mut() {
+			child.follow(from, to);
+		}
+	}
+
 	/// Iterate over children by mutable reference.
 	pub fn iter_mut(&mut self) -> std::collections::hash_map::IterMut<'_, IssueSelector, Issue> {
 		self.children.iter_mut()

@@ -3,8 +3,6 @@
 //! Three-way merge (local ⇄ consensus ⇄ remote) and the same recorded-conflict flow,
 //! over the simpler `Milestone` primitive (no children, no comments).
 
-use std::collections::HashMap;
-
 use color_eyre::eyre::{Result, WrapErr as _, bail, eyre};
 use tedi_core::{
 	Sprint,
@@ -140,22 +138,25 @@ fn stored(link: &MilestoneLink) -> Result<Milestone> {
 	Local::load_milestone(link, &FsReader)?.ok_or_else(|| eyre!("milestone {} is not stored locally", link.as_str()))
 }
 
-/// What `edit` adds named as GitHub names it by now: a renamed owner redirects, and a stale name would hide a loop.
+/// What `edit` adds named as GitHub names it by now: a renamed repo redirects, and a stale name would hide a loop.
 async fn by_now(edit: &mut BodyWrite) -> Result<()> {
-	let mut renamed = HashMap::new();
 	for link in added(&edit.rendered, &edit.body) {
 		match crate::github::client::get()?.get_milestone(link.repo_info(), link.number()).await {
 			Ok(held) => {
 				let now = MilestoneLink::parse(&held.html_url).ok_or_else(|| eyre!("{} is no milestone", held.html_url))?;
+				assert_eq!(now.number(), link.number(), "GitHub answers for the milestone asked");
 				if now != link {
-					renamed.insert(link, now);
+					crate::remote::renamed(link.repo_info(), now.repo_info());
+					edit.body.0.relink(&tedi_core::Moved::Repo {
+						from: link.repo_info(),
+						to: now.repo_info(),
+					});
 				}
 			}
 			Err(e) if e.is_transient() => tracing::warn!("GitHub transient while reading {} — judged as stored: {e}", link.as_str()),
 			Err(e) => return Err(e).wrap_err_with(|| Unshown(link)),
 		}
 	}
-	edit.body.0.relink(&renamed);
 	Ok(())
 }
 

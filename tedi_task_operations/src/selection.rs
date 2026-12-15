@@ -371,9 +371,9 @@ impl Selected {
 	}
 
 	/// Point every stored selection (paths, history) at issues' new places.
-	pub(crate) fn relink(moved: &HashMap<IssueLink, IssueLink>) -> std::io::Result<()> {
+	pub(crate) fn relink(moved: &tedi_core::Moved) -> std::io::Result<()> {
 		let relink = |url: &mut String| {
-			if let Some(new) = IssueLink::parse(url).and_then(|l| moved.get(&l)) {
+			if let Some(new) = IssueLink::parse(url).and_then(|l| moved.issue(&l)) {
 				*url = new.to_string();
 			}
 		};

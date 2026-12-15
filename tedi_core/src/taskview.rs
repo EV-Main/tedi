@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use tedi_md::indent_into;
 
-use crate::{Events, IssueLink, IssueMarker, IssueRef, MilestoneLink, MilestoneRef, NodeLink, OwnedEvent, OwnedTag, OwnedTagEnd, RepoInfo};
+use crate::{Events, IssueLink, IssueMarker, IssueRef, MilestoneLink, MilestoneRef, Moved, NodeLink, OwnedEvent, OwnedTag, OwnedTagEnd, RepoInfo};
 
 /// A parsed task view: header-path → ordered components, plus un-itemized prose per section.
 #[derive(Clone, Default)]
@@ -294,12 +294,9 @@ impl TaskView {
 		out
 	}
 
-	/// Point every ref held in `moved` at its new place.
-	pub fn relink<L: Clone + Into<NodeLink>>(&mut self, moved: &HashMap<L, L>) {
-		let moved = moved.iter().map(|(from, to)| (from.clone().into(), to.clone().into())).collect();
-		for items in self.sections.values_mut() {
-			relink_items(items, &moved);
-		}
+	/// Point every ref `moved` names at its new place: `false` when it names none here.
+	pub fn relink(&mut self, moved: &Moved) -> bool {
+		self.sections.values_mut().fold(false, |changed, items| relink_items(items, moved) | changed)
 	}
 
 	/// Replace the item at `id` with a bare link to its materialized issue.
@@ -842,20 +839,24 @@ fn retain_items(items: &mut Vec<TaskItem>, keep: &impl Fn(&TaskItem) -> bool) {
 	}
 }
 
-fn relink_items(items: &mut [TaskItem], moved: &HashMap<NodeLink, NodeLink>) {
+fn relink_items(items: &mut [TaskItem], moved: &Moved) -> bool {
+	let mut changed = false;
 	for item in items {
-		match (item.node().and_then(|n| moved.get(&n)), &mut item.content) {
-			(Some(NodeLink::Issue(new)), TaskContent::Issue { r#ref }) => *r#ref = IssueRef::Url(new.clone()),
-			(Some(NodeLink::Milestone(new)), TaskContent::Milestone { r#ref, .. }) => *r#ref = MilestoneRef(new.clone()),
+		let to = item.node().and_then(|n| moved.node(&n));
+		changed |= to.is_some();
+		match (to, &mut item.content) {
+			(Some(NodeLink::Issue(new)), TaskContent::Issue { r#ref }) => *r#ref = IssueRef::Url(new),
+			(Some(NodeLink::Milestone(new)), TaskContent::Milestone { r#ref, .. }) => *r#ref = MilestoneRef(new),
 			(None, _) => {}
 			(Some(to), _) => panic!("a node moves to one of its kind, not {to}"),
 		}
 		for section in &mut item.children {
 			if let Section::List(list) = section {
-				relink_items(list, moved);
+				changed |= relink_items(list, moved);
 			}
 		}
 	}
+	changed
 }
 
 fn collapse_items(items: &mut [TaskItem]) {

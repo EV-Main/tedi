@@ -9,7 +9,7 @@
 // Error Types
 //==============================================================================
 use std::{
-	collections::HashMap,
+	collections::{BTreeMap, HashMap},
 	str::FromStr as _,
 	sync::{Arc, Mutex},
 };
@@ -28,6 +28,21 @@ use crate::{
 
 mod milestone;
 pub use milestone::load_remote_milestone;
+
+/// Repos GitHub answered for under another name, by the name asked: noticed wherever a read shows it, taken by whoever
+/// moves the store after them.
+static RENAMED: Mutex<BTreeMap<RepoInfo, RepoInfo>> = Mutex::new(BTreeMap::new());
+
+/// GitHub answered for `asked` as `now`.
+pub fn renamed(asked: RepoInfo, now: RepoInfo) {
+	assert_ne!(asked, now, "a repo is renamed to another name");
+	RENAMED.lock().expect("never held across a panic").insert(asked, now);
+}
+
+/// What was noticed renamed since last taken.
+pub fn take_renamed() -> BTreeMap<RepoInfo, RepoInfo> {
+	std::mem::take(&mut *RENAMED.lock().expect("never held across a panic"))
+}
 
 /// Error type for remote GitHub operations.
 #[wrap_err]
@@ -117,6 +132,9 @@ impl RemoteSource {
 		let gh = github::client::get().map_err(RemoteError::NoClient)?;
 		let repo = self.link.project();
 		let fetched = Arc::new(gh.fetch_full_issue(repo, number).await.map_err(|e| RemoteError::fetch_issue(repo, number, e))?);
+		if let Some(now) = IssueLink::parse(&fetched.issue.html_url).filter(|now| now.number() == number && now.project() != repo) {
+			renamed(repo, now.project()); // or this one issue moved, to the same number by chance: whoever follows asks the repo
+		}
 		self.read.lock().expect("never held across a panic").insert(number, fetched.clone());
 		Ok(fetched)
 	}

@@ -237,6 +237,8 @@ tedi acts as `github_token`'s user or as a `github_app`; the App reaches each ac
 
 `tedi pull [owner|owner/repo]…` (the config's `watch` when none are named) stores every issue those hold: one not stored yet arrives with its whole tree, one stored is pulled through the same merge as any other sync. An owner's listing tells when each repo's issues and pull requests last changed, and a repo is asked only for what moved past what is stored: GitHub's budget is by the hour, and shared with whatever else its holder runs. A repo is listed a page of whole issues per GraphQL call, least recently updated first, keeping the update time of the last page stored whole: the next pull, or one picking up after the rate limit cut it short, lists from there. A clash it meets is recorded as a conflict and doesn't hold the cursor back. The repo's open milestones, sprints among them, are pulled with it through their own three-way merge, each with the milestones it contains and the issues those host, of whatever repo; so is who its issues can be assigned to.
 
+A repo GitHub names otherwise by now (renamed, transferred, or its owner renamed) is followed once a read shows it: its store moves under the name GitHub holds, and every reference tedi keeps follows, as for `!mv`.
+
 A pull request is the *how* of the issues it closes: no blockers, no children; whose review it waits on is asked straight on GitHub, and nothing else of it is edited by tedi. Pull mirrors a repo's into `.prs.json` beside its issues, newest first down to the newest the last whole walk stored (GraphQL lists them by no `since`); the board cards them read-only.
 
 ### Local
