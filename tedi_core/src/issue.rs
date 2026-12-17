@@ -1197,7 +1197,11 @@ impl VirtualIssue {
 			Blockers::default()
 		} else {
 			let blocker_text: String = crate::Events::from(seg.blocker_events).into();
-			Blockers::parse(&blocker_text)
+			let blockers = Blockers::parse(&blocker_text);
+			if blockers.had_orphans {
+				tracing::warn!("{}: blockers section holds lines under no `- ` item, dropped: {blocker_text:?}", ctx.filename.display());
+			}
+			blockers
 		};
 
 		Ok(VirtualIssue {

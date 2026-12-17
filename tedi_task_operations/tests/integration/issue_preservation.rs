@@ -350,3 +350,52 @@ async fn test_emptied_buffer_is_rejected_and_file_restored() {
 	let reopen = ctx.open_issue(&issue).args(&["--offline"]).run();
 	assert!(reopen.status.success(), "stderr: {}", reopen.stderr);
 }
+
+/// A body written on GitHub may hold a section titled `Blocker` among others: all of it is still body.
+#[tokio::test]
+async fn test_foreign_blocker_section_mid_body_pulled_whole() {
+	let ctx = TestContext::build_with_preexisting_state_unsafe("");
+	let long_task = "Measure before choosing. ".repeat(12);
+	let vi = parse_virtual(&format!(
+		r#"- [ ] a <!-- @mock_user https://github.com/o/r/issues/1 -->
+
+  intro
+
+  ## Blocker
+  The backend rejects images. One of:
+  - an image path in that backend
+  - an API backend
+
+  ## The job
+  | model | cost |
+  |---|---|
+  | opus | 8 |
+
+  ## To do
+  - [ ] {}
+  - [ ] wire it in
+"#,
+		long_task.trim_end()
+	));
+	let issue = ctx.remote(&vi, None);
+
+	let out = ctx.open_url(("o", "r").into(), 1).run();
+	assert!(out.status.success(), "stderr: {}", out.stderr);
+
+	let stored = read_issue_file(&ctx.resolve_issue_path(&issue));
+	for kept in [
+		"The backend rejects images",
+		"- an API backend",
+		"## The job",
+		"| opus | 8 |",
+		"## To do",
+		long_task.trim_end(),
+		"wire it in",
+	] {
+		assert!(stored.contains(kept), "{kept:?} lost:\n{stored}");
+	}
+	assert!(!stored.contains("# Blockers"), "{stored}");
+
+	let out = ctx.run(&["--offline", "sprints", "search", "intro"]);
+	assert!(out.status.success(), "the stored file must parse back, stderr: {}", out.stderr);
+}

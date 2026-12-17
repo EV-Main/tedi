@@ -15,23 +15,24 @@ use tedi_md::{Events, OwnedEvent, OwnedTag, OwnedTagEnd};
 use crate::{IssueLink, IssueRef, Marker, MilestoneLink, MilestoneRef, RepoInfo};
 
 /// Split text at the blockers marker, returning (content_before, blockers).
-/// If no blockers marker is found, returns the original text and an empty `Blockers`.
+/// The section is the trailing one, holding blocker items alone: a heading of its name followed by
+/// anything else (prose, other sections, a task list) is body written by hand, kept whole.
 pub fn split_blockers(text: &str) -> (String, Blockers) {
 	let lines: Vec<&str> = text.lines().collect();
 
-	// Only a top-level heading opens the section — an indented one belongs to the list item
-	// holding it, and splitting there would drop everything under it.
+	// Only a top-level heading opens the section — an indented one belongs to the list item holding it.
 	let marker_idx = lines
 		.iter()
-		.position(|line| !line.starts_with([' ', '\t']) && matches!(Marker::decode(line), Some(Marker::BlockersSection(_))));
+		.rposition(|line| !line.starts_with([' ', '\t']) && matches!(Marker::decode(line), Some(Marker::BlockersSection(_))));
 
-	match marker_idx {
-		Some(idx) => {
-			let before: String = lines[..idx].join("\n");
-			(before, Blockers::parse(&lines[idx + 1..].join("\n")))
+	if let Some(idx) = marker_idx {
+		let blockers = Blockers::parse(&lines[idx + 1..].join("\n"));
+		let task_list = blockers.items.iter().any(|i| ["[ ] ", "[x] ", "[X] "].iter().any(|cb| i.text.starts_with(cb)));
+		if !blockers.had_orphans && !task_list {
+			return (lines[..idx].join("\n"), blockers);
 		}
-		None => (text.to_string(), Blockers::default()),
 	}
+	(text.to_string(), Blockers::default())
 }
 
 /// A single blocker item with optional comments and nested sub-blockers.
@@ -81,7 +82,9 @@ impl Blockers {
 	fn build_from_lines(lines: &[&str]) -> Self {
 		let mut root_items: Vec<BlockerItem> = Vec::new();
 		let mut had_orphans = false;
-		Self::parse_items_at_indent(lines, &mut 0, 0, &mut root_items, &mut had_orphans);
+		let mut pos = 0;
+		Self::parse_items_at_indent(lines, &mut pos, 0, &mut root_items, &mut had_orphans);
+		had_orphans |= pos < lines.len(); // an indented line with no item above it stops the walk
 		Self {
 			items: root_items,
 			had_orphans,
@@ -152,7 +155,6 @@ impl Blockers {
 
 				items.push(item);
 			} else {
-				tracing::warn!("orphan comment (no preceding blocker item): {content:?}");
 				*had_orphans = true;
 				*pos += 1;
 			}
