@@ -225,7 +225,13 @@ test("while the server hasn't answered, the area says how far the load is", asyn
   });
   await page.goto("/");
   await expect(page.getByTestId("frame")).toHaveCount(0);
-  await expect(bars(page)).toBeVisible();
+  const seen: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    seen.push(await percent(bars(page)));
+    await page.waitForTimeout(150);
+  }
+  expect(seen, "never back").toEqual(seen.toSorted((a, b) => a - b));
+  expect(seen.at(-1), "on as time goes").toBeGreaterThan(seen[0]);
   answer();
   await expect(cards(page).first()).toBeVisible();
 });

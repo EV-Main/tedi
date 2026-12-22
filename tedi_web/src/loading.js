@@ -33,6 +33,8 @@
 			return null; // withheld by the browser: no load before this one is known
 		}
 	})();
+	// the client's `estimate` alike
+	const guess = (took, spent, now) => (took > 0 ? Math.max(took - spent, (took * took) / (2 * (took + spent))) : (now * now) / (2 * (now + spent)));
 	const draw = () => {
 		const now = performance.now();
 		const at = stages.findLastIndex((s) => s in began);
@@ -41,7 +43,7 @@
 			if (i < at) continue; // over
 			const spent = i === at ? now - began[stage] : 0;
 			const done = i === at && stage === "client" ? part : 0;
-			left += done > 0 ? (spent * (1 - done)) / done : Math.max(Number(kept?.getItem(`tedi:took:${stage}`) ?? 0) - spent, spent / 2); // the client's `estimate` alike
+			left += done > 0 ? (spent * (1 - done)) / done : guess(Number(kept?.getItem(`tedi:took:${stage}`) ?? 0), spent, now);
 		}
 		const percent = Math.min(99, Math.floor((100 * now) / (now + left))); // 100 is the view
 		bar.ariaValueNow = percent;

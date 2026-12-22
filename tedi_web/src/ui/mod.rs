@@ -1696,7 +1696,8 @@ fn shown(head: Option<f64>, part: f64, began: f64, now: f64) -> u64 {
 
 /// In percent of the time a load is guessed to take, how far it is at `now`, the stages it has yet to end being
 /// `(stage, time spent in it, part of it done)`: that part tells how long the rest takes, else it takes what it took the
-/// last time here, or half again what it has so far. loading.js guesses the stages before the client runs alike.
+/// last time here, or half again what the load has so far. A stage running over shrinks what it has left against the time
+/// gone, so the bar never goes back. loading.js guesses the stages before the client runs alike.
 fn estimate(now: f64, stages: impl IntoIterator<Item = (&'static str, f64, Option<f64>)>) -> u64 {
 	let kept = web_sys::window().expect("runs in a browser").local_storage().ok().flatten(); // withheld by the browser: no load before this one is known
 	let took = |stage: &str| match kept.as_ref().map(|k| k.get_item(&format!("tedi:took:{stage}"))) {
@@ -1708,7 +1709,10 @@ fn estimate(now: f64, stages: impl IntoIterator<Item = (&'static str, f64, Optio
 		.into_iter()
 		.map(|(stage, spent, part)| match part {
 			Some(part) if part > 0.0 => spent * (1.0 - part) / part,
-			_ => (took(stage) - spent).max(spent / 2.0),
+			_ => match took(stage) {
+				took if took > 0.0 => (took - spent).max(took * took / (2.0 * (took + spent))),
+				_ => now * now / (2.0 * (now + spent)), // none before this one
+			},
 		})
 		.sum();
 	((100.0 * now / (now + left)) as u64).min(99) // 100 is the view
