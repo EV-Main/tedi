@@ -1443,6 +1443,8 @@ fn Shell() -> Element {
 						div { class: "absolute inset-0 z-10 flex items-start justify-center bg-background p-8",
 							view::Empty { glyph: icons::Glyph::Alert, error: true, title: "The board didn't load", body: why }
 						}
+					} else if ctx.library.read().is_none() {
+						div { class: "absolute inset-0 z-10 flex bg-background", view::Loader {} }
 					}
 					div { class: if ctx.applying() { "absolute inset-0 opacity-60 blur-[1px] transition-[filter,opacity] duration-150" } else { "absolute inset-0 transition-[filter,opacity] duration-150" },
 						PackedArea {
@@ -1497,19 +1499,25 @@ fn Live() -> Element {
 	let ctx = use_context::<Ctx>();
 	use_future(move || async move {
 		let mut failure = ctx.failure;
-		match futures::join!(api::setup(), api::library(), api::joined()) {
-			(Ok(setup), Ok(library), Ok(joined)) => {
-				let (mut s, mut l, mut j) = (ctx.setup, ctx.library, ctx.joined);
-				s.set(Some(setup));
-				l.set(Some(library));
-				j.set(joined);
-				gloo_timers::future::sleep(std::time::Duration::ZERO).await; // the shelves show before the tiles are drawn
-				if let Some(api) = *ctx.api.peek() {
-					ctx.arrange(api);
+		//LOOP the server may be starting, or its home away: what it said shows until it answers
+		loop {
+			match futures::join!(api::setup(), api::library(), api::joined()) {
+				(Ok(setup), Ok(library), Ok(joined)) => {
+					let (mut s, mut l, mut j) = (ctx.setup, ctx.library, ctx.joined);
+					s.set(Some(setup));
+					l.set(Some(library));
+					j.set(joined);
+					failure.set(None);
+					gloo_timers::future::sleep(std::time::Duration::ZERO).await; // the shelves show before the tiles are drawn
+					if let Some(api) = *ctx.api.peek() {
+						ctx.arrange(api);
+					}
+					break;
 				}
+				(Err(e), ..) => failure.set(Some(format!("setup: {e}"))),
+				(_, Err(e), _) | (.., Err(e)) => failure.set(Some(format!("your library: {e}"))),
 			}
-			(Err(e), ..) => return failure.set(Some(format!("setup: {e}"))),
-			(_, Err(e), _) | (.., Err(e)) => return failure.set(Some(format!("your library: {e}"))),
+			gloo_timers::future::sleep(std::time::Duration::from_secs(3)).await;
 		}
 		gloo_timers::future::sleep(std::time::Duration::ZERO).await; // the tiles say what they show as they mount
 		loop {

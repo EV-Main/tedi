@@ -187,8 +187,8 @@ impl Caller {
 					owners: BTreeSet::new(),
 					me: client::login(),
 				}),
-			Viewer::Profile(_) => {
-				let held = super::profile::held();
+			Viewer::Profile(home) => {
+				let held = super::profile::held(home).await?;
 				return Ok(Self {
 					reach: Reach::Of(held.reach.clone()),
 					actor: None,

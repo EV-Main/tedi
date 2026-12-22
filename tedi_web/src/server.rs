@@ -124,9 +124,6 @@ pub async fn serve(mut config: Settings) -> Result<()> {
 	ANNOUNCE.set(announce).map_err(|_| eyre!("one server per process"))?;
 
 	let mut router = Router::new().register_server_functions().with_state(FullstackState::headless());
-	if let Viewer::Profile(home) = &settings().viewer {
-		profile::hear(home).await.wrap_err("this board can't open: the profile's reach is the home's to name")?;
-	}
 	if let Viewer::GitHub { origin, app, seal, .. } = &settings().viewer {
 		let (signing, stand_in) = signing(origin, app, seal, addr).await?;
 		router = router
@@ -1365,7 +1362,7 @@ async fn signed(headers: &HeaderMap) -> Result<Option<String>> {
 			None => return Ok(None),
 		},
 		_ if headers.contains_key("tedi-profile") => bail!("nobody signs in to this board, so nobody acts as another here"),
-		Viewer::Profile(_) => profile::held().viewer.clone(),
+		Viewer::Profile(home) => profile::held(home).await?.viewer.clone(),
 		Viewer::Operator { .. } => tedi_task_operations::current_user::get().ok_or_else(|| eyre!("a library belongs to a viewer, and this ungated instance doesn't know its GitHub user"))?,
 	};
 	plain(&key)?;

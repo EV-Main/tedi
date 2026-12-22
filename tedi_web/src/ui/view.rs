@@ -146,9 +146,9 @@ pub(super) fn Behind(what: String, need: Need, children: Element) -> Element {
 	}
 }
 
-/// How much of it is here, or why it isn't.
+/// How much of it is here, or why it isn't; none: of a board not set up yet.
 #[component]
-fn Loader(need: Need) -> Element {
+pub(super) fn Loader(need: Option<Need>) -> Element {
 	let ctx = use_context::<Ctx>();
 	if let Some(why) = &ctx.loading.read().failed {
 		return rsx! { Empty { glyph: Glyph::Alert, error: true, title: "The board didn't load", body: "{why}" } };
@@ -166,7 +166,11 @@ fn Loader(need: Need) -> Element {
 		}
 	});
 	let progress = ctx.progress.read();
-	let percent = need.part(&progress, &ctx.board.read()).map_or(99, |part| super::shown(progress.head, part, ctx.began, now())); // all here, and drawn with the next
+	let part = match &need {
+		Some(need) => need.part(&progress, &ctx.board.read()),
+		None => Some(0.0),
+	};
+	let percent = part.map_or(99, |part| super::shown(progress.head, part, ctx.began, now())); // all here, and drawn with the next
 	rsx! {
 		div { class: "flex flex-1 flex-col items-center justify-center gap-8",
 			div { "data-slot": "logo", Mark { class: "block size-14" } }

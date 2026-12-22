@@ -216,6 +216,30 @@ test("tedi's mark is over the bar", async ({ page }) => {
   }
 });
 
+test("while the server hasn't answered, the area says how far the load is", async ({ page }) => {
+  let answer!: () => void;
+  const answered = new Promise<void>((go) => (answer = go));
+  await page.route(/\/api\/setup$/, async (route) => {
+    await answered;
+    await route.continue();
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("frame")).toHaveCount(0);
+  await expect(bars(page)).toBeVisible();
+  answer();
+  await expect(cards(page).first()).toBeVisible();
+});
+
+test("a server not up yet says so, and the board comes once it is", async ({ page }) => {
+  let up = false;
+  await page.route(/\/api\/setup$/, (route) => (up ? route.continue() : route.fulfill({ status: 500, json: { ServerError: { message: "Backend not ready", code: 500 } } })));
+  await page.goto("/");
+  await expect(page.getByText("Backend not ready")).toBeVisible();
+  up = true;
+  await expect(cards(page).first()).toBeVisible();
+  await expect(page.getByText("The board didn't load")).toHaveCount(0);
+});
+
 test("a load that fails says why, where it would have been", async ({ page }) => {
   await page.route(/\/api\/board$/, (route) => route.fulfill({ status: 500, json: { ServerError: { message: "the store is gone", code: 500 } } }));
   await page.goto("/");

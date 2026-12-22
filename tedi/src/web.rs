@@ -67,6 +67,7 @@ pub async fn web_command(settings: &LiveSettings, args: WebArgs, mode: SyncMode,
 			let home = Home::new(&home, crate::config::session_file(), Some(profile));
 			match home.get::<tedi_web::api::Account>("account").await {
 				Err(HomeError::SignedOut(_)) => home.login(crate::browse).await?,
+				Err(e @ HomeError::Unreachable(..)) => tracing::warn!(error = ?e, "the board says so until the home is reached"),
 				answer => _ = answer?,
 			}
 			tedi_web::Viewer::Profile(home)

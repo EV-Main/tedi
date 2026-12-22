@@ -22,23 +22,28 @@ pub(super) struct Held {
 	pub(super) reach: BTreeSet<String>,
 }
 
-pub(super) fn held() -> Arc<Held> {
-	HELD.read().expect("poisoned only by a panic").clone().expect("heard by `serve` before the router exists")
+/// What the home said of the profile last; heard now if it hasn't been reached yet.
+pub(super) async fn held(home: &Home) -> Result<Arc<Held>> {
+	let known = HELD.read().expect("poisoned only by a panic").clone();
+	match known {
+		Some(held) => Ok(held),
+		None => hear(home).await.wrap_err("the profile's reach is the home's to name"),
+	}
 }
 
 /// What the home says of the profile now.
-pub(super) async fn hear(home: &Home) -> Result<()> {
+async fn hear(home: &Home) -> Result<Arc<Held>> {
 	let (setup, account): (Setup, Account) = tokio::try_join!(home.get("setup"), home.get("account"))?;
 	let viewer = setup.viewer.ok_or_else(|| eyre!("the home took this session as nobody's"))?;
 	let reach = account.scopes.into_iter().flat_map(|s| s.repos).collect();
-	*HELD.write().expect("poisoned only by a panic") = Some(Arc::new(Held { me: setup.me, viewer, reach }));
-	Ok(())
+	let held = Arc::new(Held { me: setup.me, viewer, reach });
+	*HELD.write().expect("poisoned only by a panic") = Some(held.clone());
+	Ok(held)
 }
 
 /// The profile's reach, pulled anew with the instance's own GitHub; what that doesn't reach is told once.
 pub(super) async fn pull(home: &Home) -> Result<()> {
-	hear(home).await.wrap_err("nothing of the profile's is pulled until the home is read again")?;
-	let reach = held().reach.clone();
+	let reach = hear(home).await.wrap_err("nothing of the profile's is pulled until the home is read again")?.reach.clone();
 	let owners: BTreeSet<&str> = reach.iter().map(|r| r.split_once('/').expect("listed as `owner/repo`").0).collect();
 	let mut listed = Vec::new();
 	for owner in owners {
@@ -60,7 +65,8 @@ pub(super) async fn pull(home: &Home) -> Result<()> {
 
 /// The home's states of what the profile reaches.
 pub(super) async fn states(home: &Home) -> Result<HashMap<RepoInfo, States>> {
-	let held: BTreeMap<String, BTreeMap<String, BTreeMap<u64, State>>> = home.ask("states", &serde_json::json!({ "repos": held().reach })).await?;
+	let reach = held(home).await?.reach.clone();
+	let held: BTreeMap<String, BTreeMap<String, BTreeMap<u64, State>>> = home.ask("states", &serde_json::json!({ "repos": reach })).await?;
 	held.into_iter()
 		.map(|(repo, held)| {
 			let (owner, name) = repo.split_once('/').ok_or_else(|| eyre!("the home's states name {repo}, which is no `owner/repo`"))?;
@@ -74,12 +80,16 @@ pub(super) async fn states(home: &Home) -> Result<HashMap<RepoInfo, States>> {
 pub(super) async fn follow(home: &Home) -> Result<()> {
 	//LOOP follows the home for the life of the server
 	loop {
-		let followed = home
-			.follow(async |tick: Tick| match tick {
-				Tick::Board => super::announce(super::Pull::Profile),
-				Tick::Library => super::told(super::Told::Library(BTreeSet::from([held().viewer.clone()]))),
-			})
-			.await;
+		let followed = match held(home).await {
+			Ok(held) => home
+				.follow(async |tick: Tick| match tick {
+					Tick::Board => super::announce(super::Pull::Profile),
+					Tick::Library => super::told(super::Told::Library(BTreeSet::from([held.viewer.clone()]))),
+				})
+				.await
+				.map_err(color_eyre::Report::from),
+			Err(e) => Err(e),
+		};
 		match followed {
 			Ok(()) => tracing::warn!("the home ended its ticks: following anew"),
 			Err(e) => tracing::warn!("this board misses the home's changes until it follows them again: {e}"), // its board is read as it is reached again
