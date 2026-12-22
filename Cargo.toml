@@ -101,7 +101,7 @@ xdg = "3.0.0"
 dioxus = "0.7"
 dioxus-fullstack = "0.7"
 dioxus-server = "0.7"                                     # `#[server]` names it in what it expands to
-ev_lib = { version = "0.38.1", default-features = false }
+ev_lib = { version = "0.38.3", default-features = false }
 ev_lib_classes = "0.21"
 getrandom = "0.4"
 gloo-timers = "0.4"
@@ -140,6 +140,7 @@ tabs_in_doc_comments = "allow"
 if_not_else = "warn"
 integer_division = "warn"
 disallowed_methods = "deny"
+len_without_is_empty = "allow"
 
 [workspace.lints.rust]
 stable_features = "allow"
@@ -147,6 +148,25 @@ unused_features = "allow"
 
 [workspace.lints.cargo]
 non_kebab_case_bins = "allow"
+
+# the board's client: every page load downloads and compiles it
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+[profile.web.package.starlark]
+opt-level = 3
+[profile.web.package.starlark_syntax]
+opt-level = 3
+[profile.web.package.starlark_map]
+opt-level = 3
+[profile.web.package.tedi_utils]
+opt-level = 3
+[profile.web.package.nucleo-matcher]
+opt-level = 3
+[profile.web.package.memchr]
+opt-level = 3
 
 # the e2e client bundle: every browser context downloads and compiles it
 [profile.e2e]

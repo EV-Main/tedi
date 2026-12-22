@@ -216,6 +216,41 @@ test("tedi's mark is over the bar", async ({ page }) => {
   }
 });
 
+/** The board's reads that reach the network, their bodies in order. */
+const recorded = (page: Page) =>
+  page.addInitScript(() => {
+    const fetched = window.fetch;
+    const asked: string[] = [];
+    Object.assign(window, { asked });
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (/\/api\/board$/.test(request.url)) asked.push(await request.clone().text());
+      return fetched(request);
+    };
+  });
+const asked = (page: Page) => page.evaluate(() => (window as never as { asked: string[] }).asked);
+const firsts = (all: string[]) => all.filter((b) => JSON.parse(b).held.length === 0);
+
+test("a load reads the board as the last one first read it, asked as soon as the client's bytes are in", async ({ page }) => {
+  await page.goto("/");
+  await expect(cards(page).first()).toBeVisible();
+  await recorded(page);
+  await page.reload();
+  await expect(cards(page).first()).toBeVisible();
+  expect(firsts(await asked(page)), "the guess, which the client took").toHaveLength(1);
+});
+
+test("a board asked ahead that the client reads otherwise is not what it shows", async ({ page }) => {
+  await page.goto("/");
+  await expect(cards(page).first()).toBeVisible();
+  const guess = JSON.stringify({ first: ["is:closed"], held: [], bodied: false });
+  await page.evaluate((guess) => localStorage.setItem("tedi:board", guess), guess);
+  await recorded(page);
+  await page.reload();
+  await expect(cards(page).first()).toBeVisible();
+  expect(firsts(await asked(page)), "the guess, then the client's own").toEqual([guess, expect.not.stringMatching(guess)]);
+});
+
 test("while the server hasn't answered, the area says how far the load is", async ({ page }) => {
   let answer!: () => void;
   const answered = new Promise<void>((go) => (answer = go));

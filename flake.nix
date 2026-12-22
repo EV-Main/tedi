@@ -114,7 +114,7 @@
             buildPhase = ''
               runHook preBuild
               export HOME="$TMPDIR"
-              dx bundle --web --release -p tedi_web --out-dir "$TMPDIR/bundle"${pkgs.lib.optionalString (basePath != null) " --base-path ${basePath}"}
+              dx bundle --web --release --profile web --debug-symbols false -p tedi_web --out-dir "$TMPDIR/bundle"${pkgs.lib.optionalString (basePath != null) " --base-path ${basePath}"}
               runHook postBuild
             '';
             # dx hashes a script before wasm-bindgen names the wasm it loads (a sheet, the fonts it loads), so a new wasm can keep its script's

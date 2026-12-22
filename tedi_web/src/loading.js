@@ -81,12 +81,33 @@
 	const base = new URL("..", document.currentScript.src);
 	const fetched = window.fetch.bind(window);
 	const early = new Map(["changes", "setup", "library"].map((path) => [new URL(`api/${path}`, base).href, fetched(new URL(`api/${path}`, base))]));
+	// the board as the last load first read it, which this one most likely reads first too: a guess the client's own read takes or lets go,
+	// asked once the client's bytes are in, so the two don't share the line
+	const board = new URL("api/board", base).href;
+	let [ahead, asked] = [null, false];
+	const readAhead = () => {
+		const first = kept?.getItem("tedi:board");
+		if (!first || asked) return;
+		ahead = { body: first, letGo: new AbortController() };
+		ahead.response = fetched(board, { method: "POST", headers: { "content-type": "application/json", "x-request-client": "dioxus" }, body: first, signal: ahead.letGo.signal });
+		ahead.response.catch(() => {}); // a guess failing fails no page: the client's read tells it, if it takes this one
+	};
 	window.fetch = async (input, init) => {
 		const url = new URL(input instanceof Request ? input.url : input, location).href;
 		if (early.has(url)) {
 			const response = early.get(url);
 			early.delete(url);
 			return response;
+		}
+		if (url === board) {
+			asked = true;
+			[input, init] = [input instanceof Request ? input : new Request(input, init), undefined]; // read here, and sent as it was
+			const body = await input.clone().text();
+			if (JSON.parse(body).held.length === 0) kept?.setItem("tedi:board", body); // a page's first read: none held yet
+			const guessed = ahead;
+			ahead = null;
+			if (guessed?.body === body) return guessed.response;
+			guessed?.letGo.abort();
 		}
 		const response = await fetched(input, init);
 		if (new URL(url).pathname.endsWith(".wasm")) {
@@ -113,5 +134,6 @@
 			part = loaded / of;
 		}
 		began.start = performance.now();
+		readAhead();
 	};
 })();

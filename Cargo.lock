@@ -2961,9 +2961,9 @@ dependencies = [
 
 [[package]]
 name = "ev_lib"
-version = "0.38.1"
+version = "0.38.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6b1f501015fee379930d3d3dcc3d8dc21a641e9e3d3eed408601b8a94eee0ca"
+checksum = "ad98c8ea085f9fd6c4d98398a27e21b40ba06878f437cd8246699830eabc946d"
 dependencies = [
  "axum",
  "axum-extra 0.12.6",
