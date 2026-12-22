@@ -275,3 +275,23 @@ fn a_pulled_milestone_brings_what_it_contains() {
 	- https://github.com/hidden/x/milestone/1
 	");
 }
+
+/// An issue made a sub-issue elsewhere, and closed, lives on under its new parent only.
+#[tokio::test]
+async fn pull_moves_an_issue_made_a_sub_issue() {
+	let ctx = TestContext::build();
+	ctx.consensus(&parse_virtual("- [ ] Child <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n"), Some(Seed::new(-100)))
+		.await;
+	ctx.remote(
+		&parse_virtual("- [ ] Parent <!-- @mock_user https://github.com/o/r/issues/2 -->\n  body\n\n  - [x] Child <!-- @mock_user https://github.com/o/r/issues/1 -->\n    body\n"),
+		Some(Seed::new(100)),
+	);
+
+	let out = ctx.run(&["--mock", "pull", "o/r"]);
+
+	assert!(out.status.success(), "stderr: {}", out.stderr);
+	insta::assert_snapshot!(issue_tree(&ctx), @"
+	o/r/2_-_Parent/1_-_Child.md.bak
+	o/r/2_-_Parent/__main__.md
+	");
+}

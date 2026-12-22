@@ -101,6 +101,25 @@ fn sink_issue_node<R: LocalReader>(new: &Issue, maybe_old: Option<&Issue>, reade
 		Some(old_issue) => content != old_issue.to_string() || format_changed || old_issue.identity.parent_index != new.identity.parent_index, // we check for `format_changed` instead of checking for exact match of children, because we start individual sinks for each of the mismatched children later
 		None => true,
 	};
+	// one landing under another parent than where it is stored (made a sub-issue, or one no more) is told by none of its old: where it was goes
+	if maybe_old.is_none()
+		&& reader.is_mutable()
+		&& let Some(n) = new.git_id()
+		&& let Some(held) = Local::find_by_number(repo_info, n, FsReader)
+	{
+		let entry = |file: &Path| match file.file_name().unwrap().to_string_lossy().starts_with(Local::MAIN_ISSUE_FILENAME) {
+			true => file.parent().unwrap().to_path_buf(),
+			false => file.to_path_buf(),
+		};
+		let was = entry(&held);
+		if was.parent() != entry(&issue_file_path).parent() {
+			info!(was = %was.display(), "moved under another parent");
+			match was.is_dir() {
+				true => std::fs::remove_dir_all(&was)?,
+				false => std::fs::remove_file(&was)?,
+			}
+		}
+	}
 	let mut any_written = false;
 	if node_changed {
 		//DEPENDS: with current logic, `issue_file_path` must be computed before cleanup happens. Otherwise it can't guarantee to be able to resolve parent from fs state.
