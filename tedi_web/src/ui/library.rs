@@ -2,10 +2,11 @@
 //! own, their favorites, those shared with them — as cards, one open beside them with its definition, history
 //! and forks. Moving one anywhere is a copy: Open onto the screen, Fork into the library, Propose to the team.
 
-use dioxus::prelude::*;
+use dioxus::{prelude::*, web::WebEventExt as _};
 use ev_lib::uikit_dioxus::*;
 use tedi_core::board::GroupBy;
 use tilers::dioxus::{PanelId, model::serial};
+use wasm_bindgen::JsCast as _;
 
 use super::{
 	Ctx, Modal,
@@ -19,35 +20,57 @@ use super::{
 use crate::api::{self, Arrangement, Boxes, Boxing, Catalog, Construction, Entry, Item, LibraryEdit, Onto, Origin, Owner, ShareLink, Shelf, View, Workspace, band_name, constructions, diff};
 
 //#[codestyle::skip(swappable-args)]
-/// A name typed in place: Enter takes it, Escape or leaving the field drops it.
+/// A name typed in place, as VSCode's explorer takes one: it starts selected; Enter or leaving the field takes it,
+/// Escape drops it; one `taken` is said under it and not taken.
 #[component]
-pub fn NameForm(#[props(default)] initial: String, placeholder: String, on_name: EventHandler<String>, on_cancel: EventHandler<()>) -> Element {
+pub fn NameForm(#[props(default)] initial: String, #[props(default)] taken: Vec<String>, placeholder: String, on_name: EventHandler<String>, on_cancel: EventHandler<()>) -> Element {
 	let mut typed = use_signal(|| initial.clone());
+	let mut done = use_signal(|| false); // Enter, then the blur of the field going: one answer
+	let name = typed.read().trim().to_string();
+	let clash = (name != initial && taken.contains(&name)).then(|| name.clone());
+	let mut answer = {
+		let clash = clash.clone();
+		move |leaving: bool| {
+			if done() || (clash.is_some() && !leaving) {
+				return;
+			}
+			done.set(true);
+			let name = typed.peek().trim().to_string();
+			match name.is_empty() || name == initial || clash.is_some() {
+				true => on_cancel.call(()),
+				false => on_name.call(name),
+			}
+		}
+	};
+	let mut leave = answer.clone();
 	rsx! {
 		form {
+			class: "relative",
 			onsubmit: move |e: FormEvent| {
 				e.prevent_default();
-				let name = typed.read().trim().to_string();
-				if name.is_empty() {
-					on_cancel.call(());
-				} else {
-					on_name.call(name);
-				}
+				answer(false);
 			},
 			input {
-				class: "h-7 w-full min-w-0 rounded-md border border-border bg-transparent px-2 text-sm outline-none focus:border-ink-soft",
+				class: if clash.is_some() { "h-7 w-full min-w-0 rounded-md border border-accent-error bg-transparent px-2 text-sm outline-none" } else { "h-7 w-full min-w-0 rounded-md border border-border bg-transparent px-2 text-sm outline-none focus:border-ink-soft" },
 				value: typed(),
 				placeholder,
+				aria_invalid: clash.is_some(),
 				onmounted: move |e| async move {
+					e.as_web_event().unchecked_into::<web_sys::HtmlInputElement>().select();
 					_ = e.set_focus(true).await; // focus is a nicety: a field gone before it lands needs none
 				},
 				oninput: move |e| typed.set(e.value()),
 				onkeydown: move |e: KeyboardEvent| {
 					if e.key() == Key::Escape {
+						e.stop_propagation();
+						done.set(true);
 						on_cancel.call(());
 					}
 				},
-				onblur: move |_| on_cancel.call(()),
+				onblur: move |_| leave(true),
+			}
+			if let Some(clash) = &clash {
+				div { class: "absolute top-full right-0 left-0 z-10 border border-accent-error bg-popover px-2 py-1 text-caption text-ink", role: "alert", "“{clash}” is taken: choose another name" }
 			}
 		}
 	}

@@ -58,6 +58,50 @@ test("ws 1 is there from the first open, and holds nothing until something is op
   expect(new URL(page.url()).searchParams.get("ws")).toBe(new URL(first, page.url()).searchParams.get("ws"));
 });
 
+test("a name double-clicked on the shelves is renamed in place: selected, Enter or leaving takes it, Escape drops it", async ({ page, baseURL }) => {
+  await fresh(page, baseURL!);
+  await page.goto("/");
+  await expect(named(page)).toHaveText("ws 1");
+  await page.locator("aside").getByRole("button", { name: "New workspace" }).click();
+  await expect(named(page)).toHaveText("ws 2");
+  const field = page.locator("aside input");
+
+  await shelf(page, "ws 1").dblclick();
+  await expect(field).toBeFocused();
+  expect(await field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 4]);
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(shelf(page, "ws 1")).toBeVisible();
+
+  await shelf(page, "ws 1").dblclick();
+  await field.fill("ws 2");
+  await expect(page.locator("aside").getByRole("alert")).toHaveText(/ws 2.+taken/);
+  await field.press("Enter");
+  await expect(field).toBeFocused();
+  await field.fill("mine");
+  await field.press("Enter");
+  await expect(shelf(page, "mine")).toBeVisible();
+  await expect.poll(async () => Object.keys((await library(page)).workspaces).sort()).toEqual(["mine", "ws 2"]);
+
+  await shelf(page, "mine").dblclick();
+  await field.fill("ours");
+  await field.blur();
+  await expect(shelf(page, "ours")).toBeVisible();
+
+  await shelf(page, "ours").focus();
+  await page.keyboard.press("F2");
+  await expect(field).toBeFocused();
+  await field.press("Escape");
+
+  await edit(page, { Keep: { Scope: { name: "outer", scope: { repos: ["service-arb/*"] } } } });
+  await edit(page, { Keep: { Scope: { name: "outer / inner", scope: { repos: ["service-arb/*"] } } } });
+  await page.reload();
+  await scope(page, "inner").dblclick();
+  await field.fill("nested");
+  await field.press("Enter");
+  await expect.poll(async () => Object.keys((await library(page)).scopes).sort()).toEqual(["outer", "outer / nested"]);
+});
+
 test("with none open nothing is shown where views go, and opening one only says so", async ({ page, baseURL }) => {
   await fresh(page, baseURL!);
   await page.goto("/");

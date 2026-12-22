@@ -55,8 +55,9 @@ test("pull requests' and closed issues' bodies come once a search reads them", a
   test.skip(viewport!.width < 768, "a phone stacks the view: its cards are no column's");
   const columned = page.locator('[draggable] a.font-medium[href*="issue="]');
   const bodied: boolean[] = [];
-  page.on("request", (r) => {
-    if (r.url().endsWith("/api/board")) bodied.push(JSON.parse(r.postData()!).bodied);
+  await page.route("**/api/board", (route) => {
+    bodied.push(JSON.parse(route.request().postData()!).bodied);
+    return route.continue();
   });
   await page.goto("/");
   await expect(cards(page).first()).toBeVisible();

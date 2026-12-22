@@ -294,6 +294,7 @@ pub(super) fn WorkspaceSelect() -> Element {
 						div { class: "px-1 py-1",
 							NameForm {
 								initial: if kind == Naming::Rename { at.as_ref().map(|(n, ..)| n.clone()).unwrap_or_default() } else { String::new() }, // renaming starts from the name
+								taken: team.keys().chain(library.workspaces.keys()).cloned().collect::<Vec<_>>(),
 								placeholder: match kind { Naming::Copy => "the copy's name", Naming::Rename => "new name" },
 								on_name: named,
 								on_cancel: move |()| naming.set(None),

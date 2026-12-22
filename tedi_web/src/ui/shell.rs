@@ -392,14 +392,25 @@ fn ShelfRow(row: Row) -> Element {
 		Go::Joined(id) => Some(ctx.at_joined(id)),
 		Go::Scope(_) => None, // an edit of the workspace, not a move
 	};
+	let parent = match &go {
+		Go::Scope(path) => path.rsplit_once(" / ").map(|(parent, _)| parent.to_string()),
+		_ => None,
+	};
 	let rename = {
-		let from = label.clone();
+		let (from, parent) = (
+			match &go {
+				Go::Scope(path) => path.clone(), // a scope is kept by its path
+				_ => label.clone(),
+			},
+			parent.clone(),
+		);
 		move |to: String| {
 			renaming.set(false);
 			let Some(shelf) = own else { return };
-			if to == from {
-				return;
-			}
+			let to = match &parent {
+				Some(parent) => format!("{parent} / {to}"),
+				None => to,
+			};
 			let from = from.clone();
 			spawn(async move {
 				if ctx
@@ -426,13 +437,37 @@ fn ShelfRow(row: Row) -> Element {
 			_ => ctx.open(PanelId(format!("library:{}", key_of(&go)))),
 		}
 	};
+	let taken = move || -> Vec<String> {
+		match own {
+			Some(Shelf::Workspaces) => {
+				let (setup, library) = (ctx.setup.read(), ctx.library.read());
+				setup
+					.iter()
+					.flat_map(|s| s.workspaces.keys())
+					.chain(library.iter().flat_map(|l| l.workspaces.keys()))
+					.cloned()
+					.collect()
+			}
+			Some(Shelf::Views) => ctx.views().into_iter().map(|v| v.name).collect(),
+			Some(Shelf::Scopes) => ctx
+				.scopes()
+				.into_iter()
+				.filter(|s| s.path.rsplit_once(" / ").map(|(p, _)| p.to_string()) == parent)
+				.map(|s| s.name().to_string())
+				.collect(),
+			Some(Shelf::Filters) => unreachable!("no filter is shelved"),
+			None => Vec::new(),
+		}
+	};
 	let face = if current { "bg-selected text-ink" } else { "text-ink-mid hover:bg-hover hover:text-ink" };
 	let pad = 8 + depth * 12;
 	rsx! {
 		div {
-			class: "group/row relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--control-radius)] pr-1.5 {face}",
+			class: "group/row relative flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--control-radius)] pr-1.5 select-none {face}",
 			style: "padding-left: {pad}px",
-			draggable: if matches!(go, Go::Panel(_)) { "true" } else { "false" },
+			draggable: if matches!(go, Go::Panel(_)) && !renaming() { "true" } else { "false" }, // a drag in the field selects
+			ondoubleclick: move |_| if own.is_some() { renaming.set(true) },
+			onkeydown: move |e: KeyboardEvent| if e.key() == Key::F2 && own.is_some() { renaming.set(true) },
 			ondragstart: {
 				let go = go.clone();
 				move |e: DragEvent| {
@@ -444,7 +479,7 @@ fn ShelfRow(row: Row) -> Element {
 			Icon { glyph, class: if current { "size-3.5 text-primary-ink" } else { "size-3.5 text-ink-soft" } }
 			if renaming() {
 				div { class: "min-w-0 flex-1", onclick: |e: MouseEvent| e.stop_propagation(),
-					NameForm { initial: label.clone(), placeholder: "name", on_name: rename, on_cancel: move |()| renaming.set(false) }
+					NameForm { initial: label.clone(), taken: taken(), placeholder: "name", on_name: rename, on_cancel: move |()| renaming.set(false) }
 				}
 			} else {
 				match (to, &go) {
@@ -472,7 +507,7 @@ fn ShelfRow(row: Row) -> Element {
 				if !meta.is_empty() {
 					span { class: "text-mono-s text-ink-faint group-hover/row:hidden", "{meta}" }
 				}
-				div { class: "relative hidden items-center group-hover/row:flex",
+				div { class: "relative hidden items-center group-hover/row:flex", ondoubleclick: |e: MouseEvent| e.stop_propagation(),
 					if let Some(what) = favorite.clone() {
 						IconBtn { glyph: Glyph::Star, title: if starred { "Unfavorite" } else { "Favorite" }, active: starred, onclick: move |_| { let what = what.clone(); spawn(async move { _ = ctx.keep(LibraryEdit::Favorite { what, on: !starred }).await; }); } }
 					}
