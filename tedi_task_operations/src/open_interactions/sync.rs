@@ -22,6 +22,7 @@
 //! sync always uses `Normal`. This prevents accidental data loss.
 
 pub(crate) use core::{fetch_remote, sync as merge_with_remote};
+use std::collections::HashSet;
 
 use color_eyre::eyre::{Result, bail, eyre};
 use tracing::instrument;
@@ -381,19 +382,41 @@ pub(crate) fn rehome(issue: &mut Issue, parent_index: IssueIndex) {
 	}
 }
 
-/// Linked children of `before` that `after` no longer holds were detached: they live on as top-level issues.
+/// Linked issues of `before` that the whole tree of `after` no longer holds were detached: they live on as top-level issues,
+/// without what that tree still holds.
 async fn rehome_detached(before: &Issue, after: &Issue) -> Result<()> {
-	for (selector, old) in &before.children {
-		match after.children.get(selector) {
-			Some(kept) => Box::pin(rehome_detached(old, kept)).await?,
-			None if old.is_linked() => {
-				let mut moved = old.clone();
-				rehome(&mut moved, IssueIndex::repo_only(old.repo_info()));
-				<Issue as Sink<LocalFs>>::sink(&mut moved, Some(old)).await?;
-				println!("Detached {} from {}", moved.full_index(), before.full_index());
-			}
-			None => {}
+	fn numbers(issue: &Issue, out: &mut HashSet<u64>) {
+		out.extend(issue.git_id());
+		for child in issue.children.values() {
+			numbers(child, out);
 		}
+	}
+	fn detached<'a>(parent: &'a Issue, parent_left: bool, held: &HashSet<u64>, out: &mut Vec<(&'a Issue, &'a Issue)>) {
+		for child in parent.children.values() {
+			let left = child.is_linked() && child.git_id().is_some_and(|n| !held.contains(&n));
+			if left && !parent_left {
+				out.push((parent, child));
+			}
+			detached(child, left, held, out);
+		}
+	}
+	fn drop_held(issue: &mut Issue, held: &HashSet<u64>) {
+		issue.children.retain(|_, child| child.git_id().is_none_or(|n| !held.contains(&n)));
+		for child in issue.children.values_mut() {
+			drop_held(child, held);
+		}
+	}
+
+	let mut held = HashSet::new();
+	numbers(after, &mut held);
+	let mut leaving = Vec::new();
+	detached(before, false, &held, &mut leaving);
+	for (parent, old) in leaving {
+		let mut moved = old.clone();
+		drop_held(&mut moved, &held);
+		rehome(&mut moved, IssueIndex::repo_only(old.repo_info()));
+		<Issue as Sink<LocalFs>>::sink(&mut moved, Some(old)).await?;
+		println!("Detached {} from {}", moved.full_index(), parent.full_index());
 	}
 	Ok(())
 }

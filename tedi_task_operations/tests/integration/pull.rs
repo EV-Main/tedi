@@ -295,3 +295,51 @@ async fn pull_moves_an_issue_made_a_sub_issue() {
 	o/r/2_-_Parent/__main__.md
 	");
 }
+
+/// Moved deeper under the parent it had, an issue leaves that parent's own children and is not detached.
+#[tokio::test]
+async fn pull_moves_a_sub_issue_deeper_in_its_tree() {
+	let ctx = TestContext::build();
+	ctx.consensus(
+		&parse_virtual("- [ ] Root <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n\n  - [ ] Moved <!-- @mock_user https://github.com/o/r/issues/2 -->\n    body\n"),
+		Some(Seed::new(-100)),
+	)
+	.await;
+	ctx.remote(
+		&parse_virtual("- [ ] Root <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n\n  - [ ] Between <!-- @mock_user https://github.com/o/r/issues/3 -->\n    body\n\n    - [ ] Moved <!-- @mock_user https://github.com/o/r/issues/2 -->\n      body\n"),
+		Some(Seed::new(100)),
+	);
+
+	let out = ctx.run(&["--mock", "pull", "o/r"]);
+
+	assert!(out.status.success(), "stderr: {}", out.stderr);
+	insta::assert_snapshot!(issue_tree(&ctx), @"
+	o/r/1_-_Root/3_-_Between/2_-_Moved.md
+	o/r/1_-_Root/3_-_Between/__main__.md
+	o/r/1_-_Root/__main__.md
+	");
+}
+
+/// A detached issue leaves behind the sub-issue its old tree took over.
+#[tokio::test]
+async fn pull_detaches_an_issue_without_the_child_that_stayed() {
+	let ctx = TestContext::build();
+	ctx.consensus(
+		&parse_virtual("- [ ] Root <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n\n  - [ ] Leaves <!-- @mock_user https://github.com/o/r/issues/3 -->\n    body\n\n    - [ ] Stays <!-- @mock_user https://github.com/o/r/issues/2 -->\n      body\n"),
+		Some(Seed::new(-100)),
+	)
+	.await;
+	ctx.remote(
+		&parse_virtual("- [ ] Root <!-- @mock_user https://github.com/o/r/issues/1 -->\n  body\n\n  - [ ] Stays <!-- @mock_user https://github.com/o/r/issues/2 -->\n    body\n"),
+		Some(Seed::new(100)),
+	);
+
+	let out = ctx.run(&["--mock", "pull", "o/r"]);
+
+	assert!(out.status.success(), "stderr: {}", out.stderr);
+	insta::assert_snapshot!(issue_tree(&ctx), @"
+	o/r/1_-_Root/2_-_Stays.md
+	o/r/1_-_Root/__main__.md
+	o/r/3_-_Leaves.md
+	");
+}
